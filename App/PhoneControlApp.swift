@@ -46,12 +46,15 @@ struct ContentView: View {
 }
 struct WebView: UIViewRepresentable {
     let store: WebViewStore
+    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'ambient'; } } catch (e) {}"
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        let script = WKUserScript(source: Self.audioSessionScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        config.userContentController.addUserScript(script)
         let webView = WKWebView(frame: .zero, configuration: config)
         store.webView = webView
         webView.navigationDelegate = context.coordinator
