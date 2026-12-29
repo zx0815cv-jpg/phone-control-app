@@ -166,7 +166,36 @@ struct ContentView: View {
 }
 struct WebView: UIViewRepresentable {
     let store: WebViewStore
-    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; } } catch (e) {}"
+    static let audioSessionScript = """
+    (function(){
+      try {
+        if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; }
+      } catch (e) {}
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') { return; }
+      if (window.__phoneControlGetUserMediaHookInstalled) { return; }
+      window.__phoneControlGetUserMediaHookInstalled = true;
+      var originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = function(constraints) {
+        return originalGetUserMedia(constraints).then(function(stream) {
+          try {
+            stream.getTracks().forEach(function(track) {
+              track.addEventListener('ended', function() {
+                try {
+                  if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; }
+                } catch (e) {}
+              });
+            });
+          } catch (e) {}
+          setTimeout(function() {
+            try {
+              if (navigator.audioSession) { navigator.audioSession.type = 'ambient'; }
+            } catch (e) {}
+          }, 500);
+          return stream;
+        });
+      };
+    })();
+    """
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
