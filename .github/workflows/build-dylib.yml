@@ -1,5 +1,6 @@
 name: Build dylibs
 
+
 on:
   push:
     branches:
@@ -10,12 +11,18 @@ on:
       - .github/workflows/build-dylib.yml
   workflow_dispatch:
 
+
 jobs:
   build-dylib:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-15-intel, macos-26-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
 
       - name: Build dylibs
         run: |
@@ -25,17 +32,21 @@ jobs:
           file PiPButton.dylib PrivacyGuard.dylib
           ls -lh PiPButton.dylib PrivacyGuard.dylib
 
+
       - name: Upload PiPButton.dylib
         uses: actions/upload-artifact@v4
         with:
-          name: PiPButton-dylib
+          name: PiPButton-dylib-${{ matrix.os }}
           path: PiPButton.dylib
           if-no-files-found: error
+
 
       - name: Upload PrivacyGuard.dylib
         uses: actions/upload-artifact@v4
         with:
-          name: PrivacyGuard-dylib
+          name: PrivacyGuard-dylib-${{ matrix.os }}
           path: PrivacyGuard.dylib
           if-no-files-found: error
+
+
 
