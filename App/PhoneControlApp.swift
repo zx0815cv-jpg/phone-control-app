@@ -1,6 +1,15 @@
 import SwiftUI
 import WebKit
+import AVFoundation
 @main struct PhoneControlApp: App {
+    init() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .videoChat, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            print("AVAudioSession setup failed: \(error)")
+        }
+    }
     var body: some Scene { WindowGroup { WebView().ignoresSafeArea() } }
 }
 struct WebView: UIViewRepresentable {
