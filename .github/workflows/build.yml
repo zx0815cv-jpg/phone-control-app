@@ -1,0 +1,17 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - run: |
+          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PhoneControl.app Payload/
+          zip -qry PhoneControl.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneControl-ipa
+          path: PhoneControl.ipa
