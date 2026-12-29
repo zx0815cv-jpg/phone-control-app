@@ -46,7 +46,7 @@ struct ContentView: View {
 }
 struct WebView: UIViewRepresentable {
     let store: WebViewStore
-    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'ambient'; } } catch (e) {}"
+    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; } } catch (e) {}"
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
