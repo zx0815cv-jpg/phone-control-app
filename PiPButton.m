@@ -5,12 +5,18 @@
 #import <QuartzCore/QuartzCore.h>
 
 static const NSInteger kPiPButtonTag = 0x504950;
+static const CGFloat kPiPExpandedWidth = 64.0;
+static const CGFloat kPiPExpandedHeight = 40.0;
+static const CGFloat kPiPCollapsedWidth = 12.0;
+static const CGFloat kPiPCollapsedHeight = 64.0;
 
 @interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIButton *button;
 @property (nonatomic, strong) AVPictureInPictureController *pictureInPictureController;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *buttonConstraints;
 @property (nonatomic, assign) CGPoint dragStartCenter;
+@property (nonatomic, assign) BOOL collapsed;
+@property (nonatomic, assign) BOOL collapsedOnLeft;
 + (instancetype)sharedHandler;
 - (void)installButton;
 @end
@@ -76,8 +82,8 @@ static const NSInteger kPiPButtonTag = 0x504950;
         self.buttonConstraints = @[
             [button.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
             [button.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-16.0],
-            [button.widthAnchor constraintGreaterThanOrEqualToConstant:64.0],
-            [button.heightAnchor constraintEqualToConstant:40.0]
+            [button.widthAnchor constraintEqualToConstant:kPiPExpandedWidth],
+            [button.heightAnchor constraintEqualToConstant:kPiPExpandedHeight]
         ];
         [NSLayoutConstraint activateConstraints:self.buttonConstraints];
         [window bringSubviewToFront:button];
@@ -85,19 +91,64 @@ static const NSInteger kPiPButtonTag = 0x504950;
     });
 }
 
+- (void)collapseButton:(UIButton *)button toLeft:(BOOL)toLeft {
+    UIWindow *window = button.window;
+    if (!window) {
+        return;
+    }
+    self.collapsed = YES;
+    self.collapsedOnLeft = toLeft;
+    CGFloat centerY = button.center.y;
+    CGFloat x = toLeft ? 0.0 : CGRectGetWidth(window.bounds) - kPiPCollapsedWidth;
+    CGFloat y = centerY - kPiPCollapsedHeight / 2.0;
+    y = MIN(MAX(y, window.safeAreaInsets.top), CGRectGetHeight(window.bounds) - window.safeAreaInsets.bottom - kPiPCollapsedHeight);
+    [button setTitle:@"" forState:UIControlStateNormal];
+    [UIView animateWithDuration:0.25 animations:^{
+        button.frame = CGRectMake(x, y, kPiPCollapsedWidth, kPiPCollapsedHeight);
+        button.layer.cornerRadius = kPiPCollapsedWidth / 2.0;
+    }];
+}
+
+- (void)expandButton:(UIButton *)button animated:(BOOL)animated {
+    UIWindow *window = button.window;
+    if (!window) {
+        return;
+    }
+    self.collapsed = NO;
+    CGFloat centerY = button.center.y;
+    CGFloat x = self.collapsedOnLeft ? window.safeAreaInsets.left + 4.0
+                                     : CGRectGetWidth(window.bounds) - window.safeAreaInsets.right - kPiPExpandedWidth - 4.0;
+    CGFloat y = centerY - kPiPExpandedHeight / 2.0;
+    y = MIN(MAX(y, window.safeAreaInsets.top), CGRectGetHeight(window.bounds) - window.safeAreaInsets.bottom - kPiPExpandedHeight);
+    CGRect frame = CGRectMake(x, y, kPiPExpandedWidth, kPiPExpandedHeight);
+    [button setTitle:@"子母" forState:UIControlStateNormal];
+    if (animated) {
+        [UIView animateWithDuration:0.25 animations:^{
+            button.frame = frame;
+            button.layer.cornerRadius = 20.0;
+        }];
+    } else {
+        button.frame = frame;
+        button.layer.cornerRadius = 20.0;
+    }
+}
+
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
-    UIView *button = gesture.view;
+    UIButton *button = (UIButton *)gesture.view;
     UIWindow *window = button.window;
     if (!button || !window) {
         return;
     }
     if (gesture.state == UIGestureRecognizerStateBegan) {
-        self.dragStartCenter = button.center;
         if (self.buttonConstraints) {
             [NSLayoutConstraint deactivateConstraints:self.buttonConstraints];
             self.buttonConstraints = nil;
         }
         button.translatesAutoresizingMaskIntoConstraints = YES;
+        if (self.collapsed) {
+            [self expandButton:button animated:NO];
+        }
+        self.dragStartCenter = button.center;
         [window bringSubviewToFront:button];
     }
     if (gesture.state == UIGestureRecognizerStateChanged || gesture.state == UIGestureRecognizerStateEnded) {
@@ -115,12 +166,27 @@ static const NSInteger kPiPButtonTag = 0x504950;
         center.y = MIN(MAX(center.y, minY), maxY);
         button.center = center;
     }
+    if (gesture.state == UIGestureRecognizerStateEnded) {
+        CGFloat leftDistance = CGRectGetMinX(button.frame) - window.safeAreaInsets.left;
+        CGFloat rightDistance = CGRectGetWidth(window.bounds) - window.safeAreaInsets.right - CGRectGetMaxX(button.frame);
+        if (leftDistance <= 8.0) {
+            [self collapseButton:button toLeft:YES];
+        } else if (rightDistance <= 8.0) {
+            [self collapseButton:button toLeft:NO];
+        }
+    }
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
-    if (gesture.state == UIGestureRecognizerStateEnded) {
-        [self buttonTapped:(UIButton *)gesture.view];
+    if (gesture.state != UIGestureRecognizerStateEnded) {
+        return;
     }
+    UIButton *button = (UIButton *)gesture.view;
+    if (self.collapsed) {
+        [self expandButton:button animated:YES];
+        return;
+    }
+    [self buttonTapped:button];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
