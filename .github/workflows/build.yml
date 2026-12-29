@@ -1,34 +1,33 @@
-name: Build IPA
-on: [push, workflow_dispatch]
+name: Build CloudPhone IPA
+on:
+  push:
+    branches: [cloudphone-ipa]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
-      - run: |
-          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/PhoneControl.app Payload/
-          zip -qry PhoneControl.ipa Payload
-      - name: Build dylibs
+      - name: Build unsigned app and package IPA
         run: |
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -o PiPButton.dylib PiPButton.m
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics -o PrivacyGuard.dylib PrivacyGuard.m
-          file PiPButton.dylib PrivacyGuard.dylib
-          ls -lh PiPButton.dylib PrivacyGuard.dylib
+          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          APP="build/Build/Products/Release-iphoneos/PhoneControl.app"
+          test -d "$APP"
+          echo "Bundle ID: $(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")"
+          echo "Display name: $(plutil -extract CFBundleDisplayName raw "$APP/Info.plist")"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "com.zx0815cv.cloudphone"
+          test "$(plutil -extract CFBundleDisplayName raw "$APP/Info.plist")" = "雲手機"
+          rm -rf Payload CloudPhone.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry CloudPhone.ipa Payload
+          ls -lh CloudPhone.ipa
+          unzip -l CloudPhone.ipa | head -30
+          echo "### CloudPhone.ipa" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh CloudPhone.ipa >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: PhoneControl-ipa
-          path: PhoneControl.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PiPButton-dylib
-          path: PiPButton.dylib
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PrivacyGuard-dylib
-          path: PrivacyGuard.dylib
+          name: CloudPhone-ipa
+          path: CloudPhone.ipa
           if-no-files-found: error
