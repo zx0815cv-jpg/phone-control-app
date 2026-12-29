@@ -17,10 +17,8 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
 @property (nonatomic, assign) CGPoint dragStartCenter;
 @property (nonatomic, assign) BOOL collapsed;
 @property (nonatomic, assign) BOOL collapsedOnLeft;
-@property (nonatomic, strong) AVAudioPlayer *silentAudioPlayer;
 + (instancetype)sharedHandler;
 - (void)installButton;
-- (void)startBackgroundKeepAlive;
 @end
 
 @implementation PiPButtonHandler
@@ -32,58 +30,6 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
         handler = [[PiPButtonHandler alloc] init];
     });
     return handler;
-}
-
-- (NSData *)silentWAVData {
-    const int sampleRate = 8000;
-    const int durationSeconds = 1;
-    const int channels = 1;
-    const int bitsPerSample = 16;
-    int dataSize = sampleRate * durationSeconds * channels * bitsPerSample / 8;
-    NSMutableData *data = [NSMutableData dataWithCapacity:44 + dataSize];
-    [data appendBytes:"RIFF" length:4];
-    uint32_t chunkSize = 36 + dataSize;
-    [data appendBytes:&chunkSize length:sizeof(chunkSize)];
-    [data appendBytes:"WAVEfmt " length:8];
-    uint32_t subchunk1Size = 16;
-    [data appendBytes:&subchunk1Size length:sizeof(subchunk1Size)];
-    uint16_t audioFormat = 1;
-    [data appendBytes:&audioFormat length:sizeof(audioFormat)];
-    uint16_t channelCount = channels;
-    [data appendBytes:&channelCount length:sizeof(channelCount)];
-    uint32_t rate = sampleRate;
-    [data appendBytes:&rate length:sizeof(rate)];
-    uint32_t byteRate = sampleRate * channels * bitsPerSample / 8;
-    [data appendBytes:&byteRate length:sizeof(byteRate)];
-    uint16_t blockAlign = channels * bitsPerSample / 8;
-    [data appendBytes:&blockAlign length:sizeof(blockAlign)];
-    uint16_t bits = bitsPerSample;
-    [data appendBytes:&bits length:sizeof(bits)];
-    [data appendBytes:"data" length:4];
-    uint32_t dataChunkSize = dataSize;
-    [data appendBytes:&dataChunkSize length:sizeof(dataChunkSize)];
-    [data increaseLengthBy:dataSize];
-    return data;
-}
-
-- (void)startBackgroundKeepAlive {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        AVAudioSession *session = [AVAudioSession sharedInstance];
-        NSError *error = nil;
-        [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                 withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                       error:&error];
-        [session setActive:YES error:&error];
-        if (!self.silentAudioPlayer) {
-            self.silentAudioPlayer = [[AVAudioPlayer alloc] initWithData:[self silentWAVData] error:&error];
-            self.silentAudioPlayer.numberOfLoops = -1;
-            self.silentAudioPlayer.volume = 0.0;
-            [self.silentAudioPlayer prepareToPlay];
-        }
-        if (!self.silentAudioPlayer.isPlaying) {
-            [self.silentAudioPlayer play];
-        }
-    });
 }
 
 - (UIWindow *)keyWindow {
@@ -353,29 +299,12 @@ __attribute__((constructor))
 static void PiPButtonInitialize(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         PiPButtonHandler *handler = [PiPButtonHandler sharedHandler];
-        [handler startBackgroundKeepAlive];
         [handler installButton];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                           object:nil
                                                            queue:NSOperationQueue.mainQueue
                                                       usingBlock:^(NSNotification *notification) {
-            [handler startBackgroundKeepAlive];
             [handler installButton];
-        }];
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
-                                                          object:nil
-                                                           queue:NSOperationQueue.mainQueue
-                                                      usingBlock:^(NSNotification *notification) {
-            [handler startBackgroundKeepAlive];
-        }];
-        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification
-                                                          object:nil
-                                                           queue:NSOperationQueue.mainQueue
-                                                      usingBlock:^(NSNotification *notification) {
-            NSNumber *type = notification.userInfo[AVAudioSessionInterruptionTypeKey];
-            if (type.unsignedIntegerValue == AVAudioSessionInterruptionTypeEnded) {
-                [handler startBackgroundKeepAlive];
-            }
         }];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
                                                           object:nil
