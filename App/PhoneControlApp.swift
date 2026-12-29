@@ -50,6 +50,7 @@ struct WebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
         store.webView = webView
@@ -65,6 +66,7 @@ struct WebView: UIViewRepresentable {
         var popupWebView: WKWebView?
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             configuration.allowsInlineMediaPlayback = true
+            configuration.allowsPictureInPictureMediaPlayback = true
             configuration.mediaTypesRequiringUserActionForPlayback = []
             let popup = WKWebView(frame: .zero, configuration: configuration)
             popupWebView = popup
