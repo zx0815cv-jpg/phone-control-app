@@ -1,7 +1,16 @@
 import SwiftUI
+import WebKit
 @main struct PhoneControlApp: App {
-    var body: some Scene { WindowGroup { ContentView() } }
+    var body: some Scene { WindowGroup { WebView().ignoresSafeArea() } }
 }
-struct ContentView: View {
-    var body: some View { Text("PhoneControl").font(.title) }
+struct WebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.load(URLRequest(url: URL(string: "https://ome.tv")!))
+        return webView
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
