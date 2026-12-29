@@ -3,16 +3,27 @@
 #import <AVKit/AVKit.h>
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <CoreMedia/CoreMedia.h>
 
 static const NSInteger kPiPButtonTag = 0x504950;
+static const NSInteger kPiPSourceTag = 0x504951;
 static const CGFloat kPiPExpandedWidth = 64.0;
 static const CGFloat kPiPExpandedHeight = 40.0;
 static const CGFloat kPiPCollapsedWidth = 12.0;
 static const CGFloat kPiPCollapsedHeight = 64.0;
+// Process-wide singletons: the button is added exactly once, no matter how
+// many windows become key / how often the app becomes active.
+static __weak UIButton *PiPSharedButton = nil;
+static BOOL PiPInstallingButton = NO;
 
-@interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate>
-@property (nonatomic, strong) UIButton *button;
+@interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate, UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UIButton *button;
 @property (nonatomic, strong) AVPictureInPictureController *pictureInPictureController;
+@property (nonatomic, strong) id pictureInPictureContentSource;
+@property (nonatomic, strong) UIViewController *videoCallViewController;
+@property (nonatomic, strong) UIImageView *snapshotImageView;
+@property (nonatomic, strong) NSTimer *snapshotTimer;
+@property (nonatomic, weak) UIView *sourceView;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *buttonConstraints;
 @property (nonatomic, assign) CGPoint dragStartCenter;
 @property (nonatomic, assign) BOOL collapsed;
@@ -26,40 +37,71 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
 + (instancetype)sharedHandler {
     static PiPButtonHandler *handler;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        handler = [[PiPButtonHandler alloc] init];
-    });
+    dispatch_once(&onceToken, ^{ handler = [[PiPButtonHandler alloc] init]; });
     return handler;
+}
+
+- (NSArray<UIWindow *> *)allWindows {
+    NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]]) {
+            [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+        }
+    }
+    return windows;
 }
 
 - (UIWindow *)keyWindow {
     UIWindow *fallback = nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:[UIWindowScene class]]) {
-            continue;
-        }
-        UIWindowScene *windowScene = (UIWindowScene *)scene;
-        for (UIWindow *window in windowScene.windows) {
-            if (window.isKeyWindow) {
-                return window;
-            }
-            if (!fallback && !window.hidden) {
-                fallback = window;
-            }
-        }
+    for (UIWindow *window in [self allWindows]) {
+        if (window.isKeyWindow) return window;
+        if (!fallback && !window.hidden) fallback = window;
     }
     return fallback;
 }
 
+- (void)collectViewsFrom:(UIView *)view into:(NSMutableArray<UIView *> *)result {
+    [result addObject:view];
+    for (UIView *subview in view.subviews) [self collectViewsFrom:subview into:result];
+}
+
+// Finds our button in ANY window (not just the key window, which is how a
+// second button used to appear when the key window changed) and removes
+// any duplicates beyond the first.
+- (UIButton *)existingButtonRemovingDuplicates {
+    if (PiPSharedButton && PiPSharedButton.window) return PiPSharedButton;
+    UIButton *found = nil;
+    for (UIWindow *window in [self allWindows]) {
+        NSMutableArray<UIView *> *views = [NSMutableArray array];
+        [self collectViewsFrom:window into:views];
+        for (UIView *view in views) {
+            if (view.tag == kPiPButtonTag && [view isKindOfClass:[UIButton class]]) {
+                if (!found) {
+                    found = (UIButton *)view;
+                } else {
+                    [view removeFromSuperview];
+                }
+            }
+        }
+    }
+    PiPSharedButton = found;
+    return found;
+}
+
 - (void)installButton {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *window = [self keyWindow];
-        if (!window) {
+        if (PiPInstallingButton) return;
+        PiPInstallingButton = YES;
+        UIButton *existing = [self existingButtonRemovingDuplicates];
+        if (existing) {
+            self.button = existing;
+            [existing.window bringSubviewToFront:existing];
+            PiPInstallingButton = NO;
             return;
         }
-        UIView *existing = [window viewWithTag:kPiPButtonTag];
-        if (existing) {
-            [window bringSubviewToFront:existing];
+        UIWindow *window = [self keyWindow];
+        if (!window) {
+            PiPInstallingButton = NO;
             return;
         }
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -71,13 +113,13 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
         button.layer.cornerRadius = 20.0;
         button.layer.zPosition = 2147483647.0;
         button.translatesAutoresizingMaskIntoConstraints = NO;
-        UIPanGestureRecognizer *panGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
-        panGesture.delegate = self;
-        [button addGestureRecognizer:panGesture];
-        UITapGestureRecognizer *tapGesture = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
-        tapGesture.delegate = self;
-        [tapGesture requireGestureRecognizerToFail:panGesture];
-        [button addGestureRecognizer:tapGesture];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+        pan.delegate = self;
+        [button addGestureRecognizer:pan];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+        tap.delegate = self;
+        [tap requireGestureRecognizerToFail:pan];
+        [button addGestureRecognizer:tap];
         [window addSubview:button];
         self.buttonConstraints = @[
             [button.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
@@ -88,19 +130,18 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
         [NSLayoutConstraint activateConstraints:self.buttonConstraints];
         [window bringSubviewToFront:button];
         self.button = button;
+        PiPSharedButton = button;
+        PiPInstallingButton = NO;
     });
 }
 
 - (void)collapseButton:(UIButton *)button toLeft:(BOOL)toLeft {
     UIWindow *window = button.window;
-    if (!window) {
-        return;
-    }
+    if (!window) return;
     self.collapsed = YES;
     self.collapsedOnLeft = toLeft;
-    CGFloat centerY = button.center.y;
     CGFloat x = toLeft ? 0.0 : CGRectGetWidth(window.bounds) - kPiPCollapsedWidth;
-    CGFloat y = centerY - kPiPCollapsedHeight / 2.0;
+    CGFloat y = button.center.y - kPiPCollapsedHeight / 2.0;
     y = MIN(MAX(y, window.safeAreaInsets.top), CGRectGetHeight(window.bounds) - window.safeAreaInsets.bottom - kPiPCollapsedHeight);
     [button setTitle:@"" forState:UIControlStateNormal];
     [UIView animateWithDuration:0.25 animations:^{
@@ -111,14 +152,11 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
 
 - (void)expandButton:(UIButton *)button animated:(BOOL)animated {
     UIWindow *window = button.window;
-    if (!window) {
-        return;
-    }
+    if (!window) return;
     self.collapsed = NO;
-    CGFloat centerY = button.center.y;
     CGFloat x = self.collapsedOnLeft ? window.safeAreaInsets.left + 4.0
                                      : CGRectGetWidth(window.bounds) - window.safeAreaInsets.right - kPiPExpandedWidth - 4.0;
-    CGFloat y = centerY - kPiPExpandedHeight / 2.0;
+    CGFloat y = button.center.y - kPiPExpandedHeight / 2.0;
     y = MIN(MAX(y, window.safeAreaInsets.top), CGRectGetHeight(window.bounds) - window.safeAreaInsets.bottom - kPiPExpandedHeight);
     CGRect frame = CGRectMake(x, y, kPiPExpandedWidth, kPiPExpandedHeight);
     [button setTitle:@"子母" forState:UIControlStateNormal];
@@ -136,51 +174,37 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
     UIButton *button = (UIButton *)gesture.view;
     UIWindow *window = button.window;
-    if (!button || !window) {
-        return;
-    }
+    if (!button || !window) return;
     if (gesture.state == UIGestureRecognizerStateBegan) {
         if (self.buttonConstraints) {
             [NSLayoutConstraint deactivateConstraints:self.buttonConstraints];
             self.buttonConstraints = nil;
         }
         button.translatesAutoresizingMaskIntoConstraints = YES;
-        if (self.collapsed) {
-            [self expandButton:button animated:NO];
-        }
+        if (self.collapsed) [self expandButton:button animated:NO];
         self.dragStartCenter = button.center;
         [window bringSubviewToFront:button];
     }
     if (gesture.state == UIGestureRecognizerStateChanged || gesture.state == UIGestureRecognizerStateEnded) {
         CGPoint translation = [gesture translationInView:window];
-        CGPoint center = CGPointMake(self.dragStartCenter.x + translation.x,
-                                     self.dragStartCenter.y + translation.y);
-        UIEdgeInsets safeArea = window.safeAreaInsets;
-        CGFloat halfWidth = CGRectGetWidth(button.bounds) / 2.0;
-        CGFloat halfHeight = CGRectGetHeight(button.bounds) / 2.0;
-        CGFloat minX = safeArea.left + halfWidth;
-        CGFloat maxX = CGRectGetWidth(window.bounds) - safeArea.right - halfWidth;
-        CGFloat minY = safeArea.top + halfHeight;
-        CGFloat maxY = CGRectGetHeight(window.bounds) - safeArea.bottom - halfHeight;
-        center.x = MIN(MAX(center.x, minX), maxX);
-        center.y = MIN(MAX(center.y, minY), maxY);
+        CGPoint center = CGPointMake(self.dragStartCenter.x + translation.x, self.dragStartCenter.y + translation.y);
+        UIEdgeInsets safe = window.safeAreaInsets;
+        CGFloat halfW = CGRectGetWidth(button.bounds) / 2.0;
+        CGFloat halfH = CGRectGetHeight(button.bounds) / 2.0;
+        center.x = MIN(MAX(center.x, safe.left + halfW), CGRectGetWidth(window.bounds) - safe.right - halfW);
+        center.y = MIN(MAX(center.y, safe.top + halfH), CGRectGetHeight(window.bounds) - safe.bottom - halfH);
         button.center = center;
     }
     if (gesture.state == UIGestureRecognizerStateEnded) {
         CGFloat leftDistance = CGRectGetMinX(button.frame) - window.safeAreaInsets.left;
         CGFloat rightDistance = CGRectGetWidth(window.bounds) - window.safeAreaInsets.right - CGRectGetMaxX(button.frame);
-        if (leftDistance <= 8.0) {
-            [self collapseButton:button toLeft:YES];
-        } else if (rightDistance <= 8.0) {
-            [self collapseButton:button toLeft:NO];
-        }
+        if (leftDistance <= 8.0) [self collapseButton:button toLeft:YES];
+        else if (rightDistance <= 8.0) [self collapseButton:button toLeft:NO];
     }
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) {
-        return;
-    }
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
     UIButton *button = (UIButton *)gesture.view;
     if (self.collapsed) {
         [self expandButton:button animated:YES];
@@ -189,66 +213,162 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
     [self buttonTapped:button];
 }
 
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
-    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return YES;
 }
 
-- (void)collectViewsFrom:(UIView *)view into:(NSMutableArray<UIView *> *)result {
-    [result addObject:view];
-    for (UIView *subview in view.subviews) {
-        [self collectViewsFrom:subview into:result];
-    }
+#pragma mark - Picture in Picture
+
+- (void)activateAudioSessionForPiP {
+    // PiP is often reported as not possible until a playback audio session
+    // is active. MixWithOthers avoids interrupting the host app's audio.
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    [session setCategory:AVAudioSessionCategoryPlayback
+                    mode:AVAudioSessionModeMoviePlayback
+                 options:AVAudioSessionCategoryOptionMixWithOthers
+                   error:nil];
+    [session setActive:YES error:nil];
 }
 
-- (void)collectPlayerLayersFrom:(CALayer *)layer into:(NSMutableArray<AVPlayerLayer *> *)result {
-    if ([layer isKindOfClass:[AVPlayerLayer class]]) {
-        AVPlayerLayer *playerLayer = (AVPlayerLayer *)layer;
-        if (playerLayer.player) {
-            [result addObject:playerLayer];
+- (BOOL)startController:(AVPictureInPictureController *)controller {
+    if (!controller) return NO;
+    controller.delegate = self;
+    if (@available(iOS 14.2, *)) {
+        controller.canStartPictureInPictureAutomaticallyFromInline = YES;
+    }
+    self.pictureInPictureController = controller;
+    if (controller.isPictureInPicturePossible) {
+        [controller startPictureInPicture];
+        return YES;
+    }
+    // isPictureInPicturePossible frequently flips to YES a moment after the
+    // controller is created / the audio session activates; retry briefly
+    // instead of silently doing nothing.
+    __weak AVPictureInPictureController *weakController = controller;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakController.isPictureInPicturePossible && !weakController.isPictureInPictureActive) {
+            [weakController startPictureInPicture];
         }
-    }
-    for (CALayer *sublayer in layer.sublayers) {
-        [self collectPlayerLayersFrom:sublayer into:result];
-    }
+    });
+    return YES;
 }
 
-- (BOOL)startNativePictureInPictureInWindow:(UIWindow *)window {
-    if (![AVPictureInPictureController isPictureInPictureSupported]) {
-        return NO;
+- (void)collectLayersFrom:(CALayer *)layer into:(NSMutableArray<CALayer *> *)result {
+    [result addObject:layer];
+    for (CALayer *sublayer in layer.sublayers) [self collectLayersFrom:sublayer into:result];
+}
+
+- (NSArray<CALayer *> *)layersInWindow:(UIWindow *)window ofClass:(Class)cls {
+    NSMutableArray<CALayer *> *all = [NSMutableArray array];
+    [self collectLayersFrom:window.layer into:all];
+    NSMutableArray<CALayer *> *matches = [NSMutableArray array];
+    for (CALayer *layer in all) {
+        if ([layer isKindOfClass:cls] && CGRectGetWidth(layer.bounds) > 0 && CGRectGetHeight(layer.bounds) > 0) {
+            [matches addObject:layer];
+        }
     }
-    NSMutableArray<AVPlayerLayer *> *playerLayers = [NSMutableArray array];
-    [self collectPlayerLayersFrom:window.layer into:playerLayers];
-    [playerLayers sortUsingComparator:^NSComparisonResult(AVPlayerLayer *first, AVPlayerLayer *second) {
-        CGFloat firstArea = CGRectGetWidth(first.bounds) * CGRectGetHeight(first.bounds);
-        CGFloat secondArea = CGRectGetWidth(second.bounds) * CGRectGetHeight(second.bounds);
-        if (firstArea > secondArea) {
-            return NSOrderedAscending;
-        }
-        if (firstArea < secondArea) {
-            return NSOrderedDescending;
-        }
-        return NSOrderedSame;
+    [matches sortUsingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
+        CGFloat areaA = CGRectGetWidth(a.bounds) * CGRectGetHeight(a.bounds);
+        CGFloat areaB = CGRectGetWidth(b.bounds) * CGRectGetHeight(b.bounds);
+        return areaA > areaB ? NSOrderedAscending : (areaA < areaB ? NSOrderedDescending : NSOrderedSame);
     }];
-    for (AVPlayerLayer *playerLayer in playerLayers) {
+    return matches;
+}
+
+- (BOOL)startPlayerLayerPiPInWindow:(UIWindow *)window {
+    for (CALayer *layer in [self layersInWindow:window ofClass:[AVPlayerLayer class]]) {
+        AVPlayerLayer *playerLayer = (AVPlayerLayer *)layer;
+        if (!playerLayer.player) continue;
         AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithPlayerLayer:playerLayer];
-        if (!controller) {
-            continue;
-        }
-        controller.delegate = self;
-        if (@available(iOS 14.2, *)) {
-            controller.canStartPictureInPictureAutomaticallyFromInline = YES;
-        }
-        self.pictureInPictureController = controller;
-        if (controller.isPictureInPicturePossible) {
-            [controller startPictureInPicture];
-            return YES;
+        if ([self startController:controller]) return YES;
+    }
+    return NO;
+}
+
+// Custom players / WebRTC render into an AVSampleBufferDisplayLayer instead
+// of an AVPlayerLayer; iOS 15+ can build PiP directly from that layer.
+- (BOOL)startSampleBufferPiPInWindow:(UIWindow *)window {
+    if (@available(iOS 15.0, *)) {
+        for (CALayer *layer in [self layersInWindow:window ofClass:[AVSampleBufferDisplayLayer class]]) {
+            AVSampleBufferDisplayLayer *sampleLayer = (AVSampleBufferDisplayLayer *)layer;
+            AVPictureInPictureControllerContentSource *source =
+                [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:sampleLayer playbackDelegate:self];
+            if (!source) continue;
+            self.pictureInPictureContentSource = source;
+            AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+            if ([self startController:controller]) return YES;
         }
     }
     return NO;
 }
 
-- (BOOL)startWebPictureInPictureInWindow:(UIWindow *)window {
+#pragma mark AVPictureInPictureSampleBufferPlaybackDelegate
+
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)pictureInPictureController {
+    return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
+}
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)pictureInPictureController {
+    return NO;
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing {
+}
+
+#pragma mark VideoCall fallback (no player / sample-buffer layer at all)
+
+- (void)updateSnapshot {
+    UIWindow *window = self.button.window ?: [self keyWindow];
+    if (!window || !self.snapshotImageView) return;
+    BOOL buttonHidden = self.button.hidden;
+    self.button.hidden = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+    }];
+    self.button.hidden = buttonHidden;
+    self.snapshotImageView.image = image;
+}
+
+// Last resort so the button always does something: an
+// AVPictureInPictureVideoCallViewController (iOS 15+) showing a live
+// snapshot of the window, anchored to a tiny source view in the window.
+- (BOOL)startVideoCallPiPInWindow:(UIWindow *)window {
+    if (@available(iOS 15.0, *)) {
+        UIView *sourceView = [window viewWithTag:kPiPSourceTag];
+        if (!sourceView) {
+            sourceView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 2, 2)];
+            sourceView.tag = kPiPSourceTag;
+            sourceView.alpha = 0.01;
+            sourceView.userInteractionEnabled = NO;
+            [window addSubview:sourceView];
+        }
+        self.sourceView = sourceView;
+        AVPictureInPictureVideoCallViewController *videoCallVC = [[AVPictureInPictureVideoCallViewController alloc] init];
+        videoCallVC.view.backgroundColor = UIColor.blackColor;
+        UIImageView *imageView = [[UIImageView alloc] initWithFrame:videoCallVC.view.bounds];
+        imageView.contentMode = UIViewContentModeScaleAspectFit;
+        imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [videoCallVC.view addSubview:imageView];
+        self.videoCallViewController = videoCallVC;
+        self.snapshotImageView = imageView;
+        [self updateSnapshot];
+        [self.snapshotTimer invalidate];
+        __weak PiPButtonHandler *weakSelf = self;
+        self.snapshotTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+            [weakSelf updateSnapshot];
+        }];
+        AVPictureInPictureControllerContentSource *source =
+            [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:sourceView contentViewController:videoCallVC];
+        if (!source) return NO;
+        self.pictureInPictureContentSource = source;
+        AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+        return [self startController:controller];
+    }
+    return NO;
+}
+
+- (void)startWebPiPInWindow:(UIWindow *)window fallback:(void (^)(void))fallback {
     NSMutableArray<UIView *> *views = [NSMutableArray array];
     [self collectViewsFrom:window into:views];
     WKWebView *largestWebView = nil;
@@ -263,54 +383,92 @@ static const CGFloat kPiPCollapsedHeight = 64.0;
         }
     }
     if (!largestWebView) {
-        return NO;
+        fallback();
+        return;
     }
     NSString *javaScript =
         @"(function(){"
         @"var videos=Array.from(document.querySelectorAll('video'));"
         @"var video=null;var largestArea=0;"
-        @"videos.forEach(function(candidate){var rect=candidate.getBoundingClientRect();var area=rect.width*rect.height;if(area>largestArea){largestArea=area;video=candidate;}});"
+        @"videos.forEach(function(c){var r=c.getBoundingClientRect();var a=r.width*r.height;if(a>largestArea){largestArea=a;video=c;}});"
         @"if(!video){return 'no-video';}"
         @"if(typeof video.webkitSetPresentationMode==='function'){"
+        @"try{video.webkitSetPresentationMode('picture-in-picture');return 'webkit-pip';}catch(e){}"
         @"try{video.webkitSetPresentationMode('fullscreen');}catch(e){}"
         @"setTimeout(function(){try{video.webkitSetPresentationMode('picture-in-picture');}catch(e){}},800);"
         @"return 'webkit-fullscreen-then-pip';}"
-        @"if(typeof video.requestPictureInPicture==='function'){var result=video.requestPictureInPicture();if(result&&typeof result.catch==='function'){result.catch(function(){});}return 'request-pip';}"
+        @"if(typeof video.requestPictureInPicture==='function'){var p=video.requestPictureInPicture();if(p&&p.catch){p.catch(function(){});}return 'request-pip';}"
         @"return 'unsupported';"
         @"})();";
-    [largestWebView evaluateJavaScript:javaScript completionHandler:nil];
-    return YES;
+    [largestWebView evaluateJavaScript:javaScript completionHandler:^(id result, NSError *error) {
+        // Only claim success when a video was actually found; otherwise
+        // fall through to the VideoCall PiP instead of doing nothing.
+        if (error || ![result isKindOfClass:[NSString class]] ||
+            [result isEqualToString:@"no-video"] || [result isEqualToString:@"unsupported"]) {
+            fallback();
+        }
+    }];
 }
 
 - (void)buttonTapped:(UIButton *)sender {
     UIWindow *window = sender.window ?: [self keyWindow];
-    if (!window) {
+    if (!window) return;
+    if (self.pictureInPictureController.isPictureInPictureActive) {
+        [self.pictureInPictureController stopPictureInPicture];
         return;
     }
-    if ([self startNativePictureInPictureInWindow:window]) {
-        return;
-    }
-    [self startWebPictureInPictureInWindow:window];
+    if (![AVPictureInPictureController isPictureInPictureSupported]) return;
+    [self activateAudioSessionForPiP];
+    if ([self startPlayerLayerPiPInWindow:window]) return;
+    if ([self startSampleBufferPiPInWindow:window]) return;
+    __weak PiPButtonHandler *weakSelf = self;
+    [self startWebPiPInWindow:window fallback:^{
+        [weakSelf startVideoCallPiPInWindow:window];
+    }];
+}
+
+#pragma mark AVPictureInPictureControllerDelegate
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    [self.snapshotTimer invalidate];
+    self.snapshotTimer = nil;
+    self.snapshotImageView = nil;
+    self.videoCallViewController = nil;
+    self.pictureInPictureContentSource = nil;
+    self.pictureInPictureController = nil;
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    [self pictureInPictureControllerDidStopPictureInPicture:pictureInPictureController];
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler {
+    completionHandler(YES);
 }
 
 @end
 
 __attribute__((constructor))
 static void PiPButtonInitialize(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        PiPButtonHandler *handler = [PiPButtonHandler sharedHandler];
-        [handler installButton];
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
-                                                          object:nil
-                                                           queue:NSOperationQueue.mainQueue
-                                                      usingBlock:^(NSNotification *notification) {
+    // Observers are registered exactly once; registering them on every
+    // constructor run / activation was another path to duplicate buttons.
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PiPButtonHandler *handler = [PiPButtonHandler sharedHandler];
             [handler installButton];
-        }];
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
-                                                          object:nil
-                                                           queue:NSOperationQueue.mainQueue
-                                                      usingBlock:^(NSNotification *notification) {
-            [handler installButton];
-        }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                              object:nil
+                                                               queue:NSOperationQueue.mainQueue
+                                                          usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
+                                                              object:nil
+                                                               queue:NSOperationQueue.mainQueue
+                                                          usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+        });
     });
 }
