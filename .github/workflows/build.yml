@@ -7,11 +7,28 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
       - run: |
-          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PhoneControl.app Payload/
           zip -qry PhoneControl.ipa Payload
+      - name: Build dylibs
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -o PiPButton.dylib PiPButton.m
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics -o PrivacyGuard.dylib PrivacyGuard.m
+          file PiPButton.dylib PrivacyGuard.dylib
+          ls -lh PiPButton.dylib PrivacyGuard.dylib
       - uses: actions/upload-artifact@v4
         with:
           name: PhoneControl-ipa
           path: PhoneControl.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PiPButton-dylib
+          path: PiPButton.dylib
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrivacyGuard-dylib
+          path: PrivacyGuard.dylib
+          if-no-files-found: error
