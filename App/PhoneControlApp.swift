@@ -15,22 +15,94 @@ struct ContentView: View {
                 Button("下一位") {
                     let js = """
                     (function(){
-                      var candidates = Array.from(document.querySelectorAll('button, [role="button"], a'));
-                      var target = candidates.find(function(el){
-                        var text = ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
-                        return text.includes('next') || text.includes('skip') || text.includes('下一位');
-                      });
-                      if (target) { target.click(); return 'clicked'; }
-                      var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2, y = window.innerHeight * 0.5;
-                      function touch(type, x) {
-                        var t = new Touch({identifier: 1, target: document.body, clientX: x, clientY: y, pageX: x, pageY: y});
-                        document.body.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]}));
+                      function isVisible(el) {
+                        if (!el) { return false; }
+                        var rect = el.getBoundingClientRect();
+                        var style = window.getComputedStyle(el);
+                        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
                       }
-                      touch('touchstart', x1);
-                      touch('touchmove', (x1 + x2) / 2);
-                      touch('touchmove', x2);
-                      touch('touchend', x2);
-                      return 'swiped';
+                      function tap(el) {
+                        try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) {}
+                        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
+                          var event;
+                          try {
+                            event = new PointerEvent(type, {bubbles: true, cancelable: true, view: window, pointerId: 1, pointerType: 'touch', isPrimary: true});
+                          } catch (e) {
+                            event = new MouseEvent(type, {bubbles: true, cancelable: true, view: window});
+                          }
+                          el.dispatchEvent(event);
+                        });
+                      }
+                      var selectors = [
+                        'button[aria-label*="next" i]',
+                        'button[aria-label*="skip" i]',
+                        'button[aria-label*="下一位"]',
+                        'button[aria-label*="下一個"]',
+                        '[role="button"][aria-label*="next" i]',
+                        '[role="button"][aria-label*="skip" i]',
+                        '[role="button"][aria-label*="下一位"]',
+                        'a[aria-label*="next" i]',
+                        'a[aria-label*="skip" i]',
+                        '[data-testid*="next" i]',
+                        '[data-testid*="skip" i]',
+                        'button[class*="next" i]',
+                        'button[class*="skip" i]',
+                        '[role="button"][class*="next" i]',
+                        '[role="button"][class*="skip" i]',
+                        '[class*="next-button" i]',
+                        '[class*="skip-button" i]',
+                        '[class*="btn-next" i]',
+                        '[class*="btn-skip" i]',
+                        '[id*="next" i]',
+                        '[id*="skip" i]'
+                      ];
+                      for (var i = 0; i < selectors.length; i++) {
+                        var matches = document.querySelectorAll(selectors[i]);
+                        for (var j = 0; j < matches.length; j++) {
+                          if (isVisible(matches[j])) { tap(matches[j]); return 'clicked-selector:' + selectors[i]; }
+                        }
+                      }
+                      var candidates = Array.from(document.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]'));
+                      var target = candidates.find(function(el){
+                        if (!isVisible(el)) { return false; }
+                        var text = ((el.innerText || el.textContent || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.className || '') + ' ' + (el.id || '')).toLowerCase();
+                        return text.includes('next') || text.includes('skip') || text.includes('下一位') || text.includes('下一個');
+                      });
+                      if (target) { tap(target); return 'clicked-text'; }
+                      var startX = window.innerWidth * 0.85;
+                      var endX = window.innerWidth * 0.15;
+                      var y = window.innerHeight * 0.5;
+                      var swipeTarget = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
+                      function touch(type, x) {
+                        var event;
+                        try {
+                          var t = new Touch({identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y});
+                          event = new TouchEvent(type, {bubbles: true, cancelable: true, view: window, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]});
+                        } catch (e) {
+                          event = new Event(type, {bubbles: true, cancelable: true});
+                          var point = {identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y};
+                          Object.defineProperty(event, 'touches', {value: type === 'touchend' ? [] : [point]});
+                          Object.defineProperty(event, 'targetTouches', {value: type === 'touchend' ? [] : [point]});
+                          Object.defineProperty(event, 'changedTouches', {value: [point]});
+                        }
+                        swipeTarget.dispatchEvent(event);
+                      }
+                      touch('touchstart', startX);
+                      for (var step = 1; step <= 5; step++) {
+                        touch('touchmove', startX + (endX - startX) * step / 5);
+                      }
+                      touch('touchend', endX);
+                      function key(keyName, code, keyCode) {
+                        ['keydown', 'keyup'].forEach(function(type) {
+                          var event = new KeyboardEvent(type, {key: keyName, code: code, bubbles: true, cancelable: true, view: window});
+                          Object.defineProperty(event, 'keyCode', {value: keyCode});
+                          Object.defineProperty(event, 'which', {value: keyCode});
+                          (document.body || document).dispatchEvent(event);
+                        });
+                      }
+                      key('ArrowRight', 'ArrowRight', 39);
+                      key(' ', 'Space', 32);
+                      return 'swiped-and-keyboard';
                     })();
                     """
                     store.webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -56,8 +128,17 @@ struct ContentView: View {
                       });
                       if (!video) { return 'no-video'; }
                       if (typeof video.webkitSetPresentationMode === 'function') {
-                        video.webkitSetPresentationMode('picture-in-picture');
-                        return 'webkit-pip';
+                        try {
+                          video.webkitSetPresentationMode('fullscreen');
+                        } catch (e) {}
+                        setTimeout(function(){
+                          try {
+                            video.webkitSetPresentationMode('picture-in-picture');
+                          } catch (e) {
+                            // Keep fullscreen so swiping home can trigger automatic PiP.
+                          }
+                        }, 800);
+                        return 'webkit-fullscreen-then-pip';
                       }
                       if (typeof video.requestPictureInPicture === 'function') {
                         var result = video.requestPictureInPicture();
