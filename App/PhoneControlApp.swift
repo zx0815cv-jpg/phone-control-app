@@ -3,6 +3,12 @@ import WebKit
 import AVFoundation
 @main struct PhoneControlApp: App {
     init() {
+        Self.configureAudioSession()
+        Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            PhoneControlApp.configureAudioSession()
+        }
+    }
+    static func configureAudioSession() {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .videoChat, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
             try AVAudioSession.sharedInstance().setActive(true)
