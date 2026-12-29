@@ -1,5 +1,6 @@
 name: Build dylibs
 
+
 on:
   push:
     branches:
@@ -10,20 +11,23 @@ on:
       - .github/workflows/build-dylib.yml
   workflow_dispatch:
 
+
 jobs:
   build-dylib:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+
       - name: Build dylibs
         run: |
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -o PiPButton.dylib PiPButton.m
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -framework CoreMedia -o PiPButton.dylib PiPButton.m
           clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics -o PrivacyGuard.dylib PrivacyGuard.m
           file PiPButton.dylib PrivacyGuard.dylib
           ls -lh PiPButton.dylib PrivacyGuard.dylib
+
 
       - name: Upload PiPButton.dylib
         uses: actions/upload-artifact@v4
@@ -32,9 +36,11 @@ jobs:
           path: PiPButton.dylib
           if-no-files-found: error
 
+
       - name: Upload PrivacyGuard.dylib
         uses: actions/upload-artifact@v4
         with:
           name: PrivacyGuard-dylib
           path: PrivacyGuard.dylib
           if-no-files-found: error
+
