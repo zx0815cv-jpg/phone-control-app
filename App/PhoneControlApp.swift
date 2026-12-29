@@ -18,11 +18,24 @@ struct WebView: UIViewRepresentable {
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        weak var popupViewController: UIViewController?
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = navigationAction.request.url {
-                webView.load(URLRequest(url: url))
-            }
-            return nil
+            configuration.allowsInlineMediaPlayback = true
+            configuration.mediaTypesRequiringUserActionForPlayback = []
+            let popup = WKWebView(frame: .zero, configuration: configuration)
+            popup.navigationDelegate = self
+            popup.uiDelegate = self
+            popup.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+            let viewController = UIViewController()
+            viewController.view = popup
+            viewController.modalPresentationStyle = .fullScreen
+            popupViewController = viewController
+            webView.window?.rootViewController?.present(viewController, animated: true)
+            return popup
+        }
+        func webViewDidClose(_ webView: WKWebView) {
+            popupViewController?.dismiss(animated: true)
+            popupViewController = nil
         }
     }
 }
