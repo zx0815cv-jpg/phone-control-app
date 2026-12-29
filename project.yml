@@ -1,0 +1,12 @@
+name: PhoneControl
+options:
+  bundleIdPrefix: com.zx0815cv
+targets:
+  PhoneControl:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.zx0815cv.phonecontrol
+      INFOPLIST_FILE: App/Info.plist
