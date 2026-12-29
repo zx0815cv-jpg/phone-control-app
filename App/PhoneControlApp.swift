@@ -5,9 +5,6 @@ import UniformTypeIdentifiers
 @main struct PhoneControlApp: App {
     init() {
         Self.configureAudioSession()
-        Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            PhoneControlApp.configureAudioSession()
-        }
     }
     static func configureAudioSession() {
         do {
