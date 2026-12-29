@@ -11,36 +11,75 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             WebView(store: store).ignoresSafeArea()
-            Button("下一位") {
-                let js = """
-(function(){
-  var candidates = Array.from(document.querySelectorAll('button, [role="button"], a'));
-  var target = candidates.find(function(el){
-    var text = ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
-    return text.includes('next') || text.includes('skip') || text.includes('下一位');
-  });
-  if (target) { target.click(); return 'clicked'; }
-  var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2, y = window.innerHeight * 0.5;
-  function touch(type, x) {
-    var t = new Touch({identifier: 1, target: document.body, clientX: x, clientY: y, pageX: x, pageY: y});
-    document.body.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]}));
-  }
-  touch('touchstart', x1);
-  touch('touchmove', (x1 + x2) / 2);
-  touch('touchmove', x2);
-  touch('touchend', x2);
-  return 'swiped';
-})();
-"""
-                store.webView?.evaluateJavaScript(js, completionHandler: nil)
+            HStack(spacing: 12) {
+                Button("下一位") {
+                    let js = """
+                    (function(){
+                      var candidates = Array.from(document.querySelectorAll('button, [role="button"], a'));
+                      var target = candidates.find(function(el){
+                        var text = ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
+                        return text.includes('next') || text.includes('skip') || text.includes('下一位');
+                      });
+                      if (target) { target.click(); return 'clicked'; }
+                      var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2, y = window.innerHeight * 0.5;
+                      function touch(type, x) {
+                        var t = new Touch({identifier: 1, target: document.body, clientX: x, clientY: y, pageX: x, pageY: y});
+                        document.body.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]}));
+                      }
+                      touch('touchstart', x1);
+                      touch('touchmove', (x1 + x2) / 2);
+                      touch('touchmove', x2);
+                      touch('touchend', x2);
+                      return 'swiped';
+                    })();
+                    """
+                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.6))
+                .foregroundColor(.white)
+                .cornerRadius(20)
+                Button("子母") {
+                    let js = """
+                    (function(){
+                      var videos = Array.from(document.querySelectorAll('video'));
+                      var video = null;
+                      var largestArea = 0;
+                      videos.forEach(function(candidate){
+                        var rect = candidate.getBoundingClientRect();
+                        var area = rect.width * rect.height;
+                        if (area > largestArea) {
+                          largestArea = area;
+                          video = candidate;
+                        }
+                      });
+                      if (!video) { return 'no-video'; }
+                      if (typeof video.webkitSetPresentationMode === 'function') {
+                        video.webkitSetPresentationMode('picture-in-picture');
+                        return 'webkit-pip';
+                      }
+                      if (typeof video.requestPictureInPicture === 'function') {
+                        var result = video.requestPictureInPicture();
+                        if (result && typeof result.catch === 'function') {
+                          result.catch(function(){});
+                        }
+                        return 'request-pip';
+                      }
+                      return 'unsupported';
+                    })();
+                    """
+                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.6))
+                .foregroundColor(.white)
+                .cornerRadius(20)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color.black.opacity(0.6))
-            .foregroundColor(.white)
-            .cornerRadius(20)
             .padding(.trailing, 16)
             .padding(.bottom, 32)
+            .zIndex(2147483647)
         }
     }
 }
