@@ -1,212 +1,205 @@
 import SwiftUI
 import WebKit
-@main struct PhoneControlApp: App {
-    var body: some Scene { WindowGroup { ContentView() } }
-}
-class WebViewStore: ObservableObject {
-    weak var webView: WKWebView?
-}
-struct ContentView: View {
-    @StateObject private var store = WebViewStore()
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            WebView(store: store).ignoresSafeArea()
-            HStack(spacing: 12) {
-                Button("下一位") {
-                    let js = """
-                    (function(){
-                      function isVisible(el) {
-                        if (!el) { return false; }
-                        var rect = el.getBoundingClientRect();
-                        var style = window.getComputedStyle(el);
-                        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-                      }
-                      function tap(el) {
-                        try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) {}
-                        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
-                          var event;
-                          try {
-                            event = new PointerEvent(type, {bubbles: true, cancelable: true, view: window, pointerId: 1, pointerType: 'touch', isPrimary: true});
-                          } catch (e) {
-                            event = new MouseEvent(type, {bubbles: true, cancelable: true, view: window});
-                          }
-                          el.dispatchEvent(event);
-                        });
-                      }
-                      var selectors = [
-                        'button[aria-label*="next" i]',
-                        'button[aria-label*="skip" i]',
-                        'button[aria-label*="下一位"]',
-                        'button[aria-label*="下一個"]',
-                        '[role="button"][aria-label*="next" i]',
-                        '[role="button"][aria-label*="skip" i]',
-                        '[role="button"][aria-label*="下一位"]',
-                        'a[aria-label*="next" i]',
-                        'a[aria-label*="skip" i]',
-                        '[data-testid*="next" i]',
-                        '[data-testid*="skip" i]',
-                        'button[class*="next" i]',
-                        'button[class*="skip" i]',
-                        '[role="button"][class*="next" i]',
-                        '[role="button"][class*="skip" i]',
-                        '[class*="next-button" i]',
-                        '[class*="skip-button" i]',
-                        '[class*="btn-next" i]',
-                        '[class*="btn-skip" i]',
-                        '[id*="next" i]',
-                        '[id*="skip" i]'
-                      ];
-                      for (var i = 0; i < selectors.length; i++) {
-                        var matches = document.querySelectorAll(selectors[i]);
-                        for (var j = 0; j < matches.length; j++) {
-                          if (isVisible(matches[j])) { tap(matches[j]); return 'clicked-selector:' + selectors[i]; }
-                        }
-                      }
-                      var candidates = Array.from(document.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]'));
-                      var target = candidates.find(function(el){
-                        if (!isVisible(el)) { return false; }
-                        var text = ((el.innerText || el.textContent || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.className || '') + ' ' + (el.id || '')).toLowerCase();
-                        return text.includes('next') || text.includes('skip') || text.includes('下一位') || text.includes('下一個');
-                      });
-                      if (target) { tap(target); return 'clicked-text'; }
-                      var startX = window.innerWidth * 0.85;
-                      var endX = window.innerWidth * 0.15;
-                      var y = window.innerHeight * 0.5;
-                      var swipeTarget = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
-                      function touch(type, x) {
-                        var event;
-                        try {
-                          var t = new Touch({identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y});
-                          event = new TouchEvent(type, {bubbles: true, cancelable: true, view: window, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]});
-                        } catch (e) {
-                          event = new Event(type, {bubbles: true, cancelable: true});
-                          var point = {identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y};
-                          Object.defineProperty(event, 'touches', {value: type === 'touchend' ? [] : [point]});
-                          Object.defineProperty(event, 'targetTouches', {value: type === 'touchend' ? [] : [point]});
-                          Object.defineProperty(event, 'changedTouches', {value: [point]});
-                        }
-                        swipeTarget.dispatchEvent(event);
-                      }
-                      touch('touchstart', startX);
-                      for (var step = 1; step <= 5; step++) {
-                        touch('touchmove', startX + (endX - startX) * step / 5);
-                      }
-                      touch('touchend', endX);
-                      function key(keyName, code, keyCode) {
-                        ['keydown', 'keyup'].forEach(function(type) {
-                          var event = new KeyboardEvent(type, {key: keyName, code: code, bubbles: true, cancelable: true, view: window});
-                          Object.defineProperty(event, 'keyCode', {value: keyCode});
-                          Object.defineProperty(event, 'which', {value: keyCode});
-                          (document.body || document).dispatchEvent(event);
-                        });
-                      }
-                      key('ArrowRight', 'ArrowRight', 39);
-                      key(' ', 'Space', 32);
-                      return 'swiped-and-keyboard';
-                    })();
-                    """
-                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.6))
-                .foregroundColor(.white)
-                .cornerRadius(20)
-                Button("子母") {
-                    let js = """
-                    (function(){
-                      var videos = Array.from(document.querySelectorAll('video'));
-                      var video = null;
-                      var largestArea = 0;
-                      videos.forEach(function(candidate){
-                        var rect = candidate.getBoundingClientRect();
-                        var area = rect.width * rect.height;
-                        if (area > largestArea) {
-                          largestArea = area;
-                          video = candidate;
-                        }
-                      });
-                      if (!video) { return 'no-video'; }
-                      if (typeof video.webkitSetPresentationMode === 'function') {
-                        try {
-                          video.webkitSetPresentationMode('fullscreen');
-                        } catch (e) {}
-                        setTimeout(function(){
-                          try {
-                            video.webkitSetPresentationMode('picture-in-picture');
-                          } catch (e) {
-                            // Keep fullscreen so swiping home can trigger automatic PiP.
-                          }
-                        }, 800);
-                        return 'webkit-fullscreen-then-pip';
-                      }
-                      if (typeof video.requestPictureInPicture === 'function') {
-                        var result = video.requestPictureInPicture();
-                        if (result && typeof result.catch === 'function') {
-                          result.catch(function(){});
-                        }
-                        return 'request-pip';
-                      }
-                      return 'unsupported';
-                    })();
-                    """
-                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.6))
-                .foregroundColor(.white)
-                .cornerRadius(20)
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, 32)
-            .zIndex(2147483647)
+import UIKit
+
+@main
+struct CloudPhoneApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .ignoresSafeArea()
+                .statusBar(hidden: true)
         }
     }
 }
-struct WebView: UIViewRepresentable {
-    let store: WebViewStore
-    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; } } catch (e) {}"
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> WKWebView {
+
+struct ContentView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> WebContainerViewController {
+        WebContainerViewController()
+    }
+    func updateUIViewController(_ uiViewController: WebContainerViewController, context: Context) {}
+}
+
+final class WebContainerViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private var mainWebView: WKWebView!
+    // Strong references: login popups (Google / Email) must stay alive
+    // until they close themselves and return to the main page.
+    private var popupWebViews: [WKWebView] = []
+    private var popupControllers: [PopupViewController] = []
+    private let startURL = URL(string: "https://app.cloudphonego.com/")!
+    private let safariUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
         let config = WKWebViewConfiguration()
+        // Persistent cookies / local storage so the login survives relaunch.
+        config.websiteDataStore = WKWebsiteDataStore.default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.allowsInlineMediaPlayback = true
-        config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        let script = WKUserScript(source: Self.audioSessionScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        config.userContentController.addUserScript(script)
-        let webView = WKWebView(frame: .zero, configuration: config)
-        store.webView = webView
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        webView.load(URLRequest(url: URL(string: "https://ome.tv")!))
+        config.allowsPictureInPictureMediaPlayback = false
+        mainWebView = makeWebView(configuration: config)
+        // Pin to the view edges (not the safe area): true fullscreen, no black bars.
+        mainWebView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mainWebView)
+        NSLayoutConstraint.activate([
+            mainWebView.topAnchor.constraint(equalTo: view.topAnchor),
+            mainWebView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            mainWebView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            mainWebView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        mainWebView.load(URLRequest(url: startURL))
+    }
+
+    private func makeWebView(configuration: WKWebViewConfiguration) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.customUserAgent = safariUserAgent
+        webView.backgroundColor = .black
+        webView.isOpaque = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.bounces = false
+        webView.allowsBackForwardNavigationGestures = true
         return webView
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        weak var popupViewController: UIViewController?
-        var popupWebView: WKWebView?
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            configuration.allowsInlineMediaPlayback = true
-            configuration.allowsPictureInPictureMediaPlayback = true
-            configuration.mediaTypesRequiringUserActionForPlayback = []
-            let popup = WKWebView(frame: .zero, configuration: configuration)
-            popupWebView = popup
-            popup.navigationDelegate = self
-            popup.uiDelegate = self
-            popup.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-            let viewController = UIViewController()
-            viewController.view = popup
-            viewController.modalPresentationStyle = .fullScreen
-            popupViewController = viewController
-            webView.window?.rootViewController?.present(viewController, animated: true)
-            return popup
+
+    private func topmostViewController() -> UIViewController {
+        var top: UIViewController = self
+        while let presented = top.presentedViewController {
+            top = presented
         }
-        func webViewDidClose(_ webView: WKWebView) {
-            popupViewController?.dismiss(animated: true)
-            popupViewController = nil
-            popupWebView = nil
+        return top
+    }
+
+    // MARK: - WKUIDelegate: popups stay inside the app
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // Use the configuration WebKit hands us: it shares the persistent
+        // data store and process pool, so OAuth cookies land in the same store.
+        let popup = makeWebView(configuration: configuration)
+        popupWebViews.append(popup)
+        let controller = PopupViewController(webView: popup)
+        controller.onClose = { [weak self, weak popup, weak controller] in
+            guard let self = self, let popup = popup, let controller = controller else { return }
+            self.closePopup(webView: popup, controller: controller)
         }
+        popupControllers.append(controller)
+        controller.modalPresentationStyle = .fullScreen
+        topmostViewController().present(controller, animated: true, completion: nil)
+        return popup
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if let index = popupWebViews.firstIndex(of: webView) {
+            let controller = popupControllers[index]
+            closePopup(webView: webView, controller: controller)
+        }
+    }
+
+    private func closePopup(webView: WKWebView, controller: PopupViewController) {
+        popupWebViews.removeAll { $0 === webView }
+        popupControllers.removeAll { $0 === controller }
+        controller.dismiss(animated: true, completion: nil)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        topmostViewController().present(alert, animated: true, completion: nil)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        topmostViewController().present(alert, animated: true, completion: nil)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
+            completionHandler(alert.textFields?.first?.text)
+        })
+        topmostViewController().present(alert, animated: true, completion: nil)
+    }
+
+    @available(iOS 15.0, *)
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.grant)
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
+            decisionHandler(.allow)
+            return
+        }
+        let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript"]
+        if webSchemes.contains(scheme) {
+            decisionHandler(.allow)
+        } else {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            decisionHandler(.cancel)
+        }
+    }
+}
+
+final class PopupViewController: UIViewController {
+    private let webView: WKWebView
+    var onClose: (() -> Void)?
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        // Small escape hatch if a login page gets stuck; normal flow
+        // closes itself via window.close() and returns to the main page.
+        let closeButton = UIButton(type: .system)
+        closeButton.setTitle("✕", for: .normal)
+        closeButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
+        closeButton.setTitleColor(.white, for: .normal)
+        closeButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        closeButton.layer.cornerRadius = 17
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        view.addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            closeButton.widthAnchor.constraint(equalToConstant: 34),
+            closeButton.heightAnchor.constraint(equalToConstant: 34)
+        ])
+    }
+
+    @objc private func closeTapped() {
+        onClose?()
     }
 }
