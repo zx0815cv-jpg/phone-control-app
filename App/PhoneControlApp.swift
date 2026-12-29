@@ -68,46 +68,12 @@ struct ContentView: View {
     }
 }
 struct WebView: UIViewRepresentable {
-    static let blurScript = """
-(function(){
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-  const originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-  navigator.mediaDevices.getUserMedia = async function(constraints) {
-    const stream = await originalGetUserMedia(constraints);
-    if (!constraints || !constraints.video) return stream;
-    const videoTracks = stream.getVideoTracks();
-    if (!videoTracks.length) return stream;
-    const video = document.createElement('video');
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = stream;
-    await video.play().catch(function(){});
-    const settings = videoTracks[0].getSettings ? videoTracks[0].getSettings() : {};
-    const canvas = document.createElement('canvas');
-    canvas.width = settings.width || video.videoWidth || 640;
-    canvas.height = settings.height || video.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
-    ctx.filter = 'blur(20px)';
-    function draw() {
-      ctx.filter = 'blur(20px)';
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      requestAnimationFrame(draw);
-    }
-    draw();
-    const canvasStream = canvas.captureStream(30);
-    const tracks = canvasStream.getVideoTracks().concat(stream.getAudioTracks());
-    return new MediaStream(tracks);
-  };
-})();
-"""
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        let script = WKUserScript(source: Self.blurScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        config.userContentController.addUserScript(script)
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
