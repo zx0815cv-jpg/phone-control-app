@@ -4,6 +4,9 @@
 
 // PrivacyGuard blocks analytics/tracking requests by host name only.
 // It never reads or stores request bodies, user messages, or face data.
+// Login / auth endpoints are whitelisted FIRST and are never blocked,
+// even when their host also matches a tracking token (e.g. Firebase Auth,
+// Facebook Login via graph.facebook.com / connect.facebook.net).
 
 static BOOL PGEnabled = YES;
 static const NSInteger kPGButtonTag = 0x504755;
@@ -11,12 +14,81 @@ static const CGFloat kPGExpandedWidth = 72.0;
 static const CGFloat kPGExpandedHeight = 40.0;
 static const CGFloat kPGCollapsedWidth = 12.0;
 static const CGFloat kPGCollapsedHeight = 64.0;
+// Process-wide singletons: the button is added exactly once, no matter how
+// many windows become key / how often the app becomes active.
+static __weak UIButton *PGSharedButton = nil;
+static BOOL PGInstallingButton = NO;
+
+static BOOL PGHostMatchesDomain(NSString *host, NSString *domain) {
+    return [host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]];
+}
+
+static BOOL PGHostIsWhitelisted(NSString *lowercaseHost) {
+    static NSArray<NSString *> *whitelistedDomains;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        whitelistedDomains = @[
+            // Apple / Google / Microsoft sign-in
+            @"appleid.apple.com", @"idmsa.apple.com", @"gsa.apple.com",
+            @"accounts.google.com", @"oauth2.googleapis.com",
+            @"www.googleapis.com", @"login.microsoftonline.com",
+            @"login.live.com", @"account.microsoft.com",
+            // Firebase Auth (host contains the blocked token "firebase")
+            @"identitytoolkit.googleapis.com", @"securetoken.googleapis.com",
+            @"firebaseapp.com", @"firebaseio.com",
+            // Facebook / Instagram login (graph/connect were blocked)
+            @"facebook.com", @"facebook.net", @"instagram.com",
+            // Other common social / messaging logins
+            @"twitter.com", @"x.com", @"line.me", @"naver.com",
+            @"kakao.com", @"github.com", @"gitlab.com",
+            @"auth0.com", @"okta.com", @"onelogin.com", @"pingidentity.com",
+            @"amazon.com", @"paypal.com", @"discord.com", @"telegram.org",
+            @"wechat.com", @"qq.com", @"weibo.com", @"alipay.com"
+        ];
+    });
+    for (NSString *domain in whitelistedDomains) {
+        if (PGHostMatchesDomain(lowercaseHost, domain)) return YES;
+    }
+    // Generic login subdomains of any service: login.*, auth.*, accounts.*,
+    // oauth.*, sso.*, signin.*, passport.* ...
+    NSArray<NSString *> *labels = [lowercaseHost componentsSeparatedByString:@"."];
+    static NSSet<NSString *> *loginLabels;
+    static dispatch_once_t labelOnceToken;
+    dispatch_once(&labelOnceToken, ^{
+        loginLabels = [NSSet setWithArray:@[@"login", @"auth", @"oauth", @"oauth2",
+                                            @"accounts", @"account", @"signin", @"sign-in",
+                                            @"sso", @"passport", @"identity", @"idp",
+                                            @"openid", @"saml", @"oidc"]];
+    });
+    for (NSString *label in labels) {
+        if ([loginLabels containsObject:label]) return YES;
+    }
+    return NO;
+}
+
+static BOOL PGRequestIsWhitelisted(NSURLRequest *request) {
+    NSString *host = request.URL.host.lowercaseString;
+    if (host.length == 0) return NO;
+    if (PGHostIsWhitelisted(host)) return YES;
+    // Login endpoints on an otherwise-tracked host, identified by path.
+    NSString *path = request.URL.path.lowercaseString ?: @"";
+    static NSArray<NSString *> *loginPaths;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        loginPaths = @[@"/login", @"/signin", @"/sign-in", @"/oauth", @"/auth/",
+                       @"/authorize", @"/token", @"/sso", @"/openid", @"/saml",
+                       @"/accounts/", @"/identitytoolkit", @"/securetoken"];
+    });
+    for (NSString *loginPath in loginPaths) {
+        if ([path containsString:loginPath]) return YES;
+    }
+    return NO;
+}
 
 static BOOL PGHostIsBlocked(NSString *host) {
-    if (!PGEnabled || host.length == 0) {
-        return NO;
-    }
+    if (!PGEnabled || host.length == 0) return NO;
     NSString *lowercaseHost = host.lowercaseString;
+    if (PGHostIsWhitelisted(lowercaseHost)) return NO;
     static NSArray<NSString *> *blockedTokens;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -32,9 +104,7 @@ static BOOL PGHostIsBlocked(NSString *host) {
         ];
     });
     for (NSString *token in blockedTokens) {
-        if ([lowercaseHost containsString:token]) {
-            return YES;
-        }
+        if ([lowercaseHost containsString:token]) return YES;
     }
     return NO;
 }
@@ -44,6 +114,8 @@ static BOOL PGHostIsBlocked(NSString *host) {
 
 @implementation PrivacyGuardURLProtocol
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
+    // Whitelist wins: never intercept a login/auth request.
+    if (PGRequestIsWhitelisted(request)) return NO;
     return PGHostIsBlocked(request.URL.host);
 }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
@@ -85,7 +157,7 @@ static BOOL PGHostIsBlocked(NSString *host) {
 @end
 
 @interface PrivacyGuardButtonHandler : NSObject <UIGestureRecognizerDelegate>
-@property (nonatomic, strong) UIButton *button;
+@property (nonatomic, weak) UIButton *button;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *buttonConstraints;
 @property (nonatomic, assign) CGPoint dragStartCenter;
 @property (nonatomic, assign) BOOL collapsed;
@@ -101,16 +173,45 @@ static BOOL PGHostIsBlocked(NSString *host) {
     dispatch_once(&onceToken, ^{ handler = [[PrivacyGuardButtonHandler alloc] init]; });
     return handler;
 }
-- (UIWindow *)keyWindow {
-    UIWindow *fallback = nil;
+- (NSArray<UIWindow *> *)allWindows {
+    NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            if (window.isKeyWindow) return window;
-            if (!fallback && !window.hidden) fallback = window;
+        if ([scene isKindOfClass:[UIWindowScene class]]) {
+            [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
         }
     }
+    return windows;
+}
+- (UIWindow *)keyWindow {
+    UIWindow *fallback = nil;
+    for (UIWindow *window in [self allWindows]) {
+        if (window.isKeyWindow) return window;
+        if (!fallback && !window.hidden) fallback = window;
+    }
     return fallback;
+}
+- (void)collectViewsFrom:(UIView *)view into:(NSMutableArray<UIView *> *)result {
+    [result addObject:view];
+    for (UIView *subview in view.subviews) [self collectViewsFrom:subview into:result];
+}
+// Finds our button in ANY window (not just the key window, which is how a
+// second button used to appear when the key window changed) and removes
+// any duplicates beyond the first.
+- (UIButton *)existingButtonRemovingDuplicates {
+    if (PGSharedButton && PGSharedButton.window) return PGSharedButton;
+    UIButton *found = nil;
+    for (UIWindow *window in [self allWindows]) {
+        NSMutableArray<UIView *> *views = [NSMutableArray array];
+        [self collectViewsFrom:window into:views];
+        for (UIView *view in views) {
+            if (view.tag == kPGButtonTag && [view isKindOfClass:[UIButton class]]) {
+                if (!found) found = (UIButton *)view;
+                else [view removeFromSuperview];
+            }
+        }
+    }
+    PGSharedButton = found;
+    return found;
 }
 - (void)updateButtonAppearance:(UIButton *)button {
     if (self.collapsed) {
@@ -125,11 +226,18 @@ static BOOL PGHostIsBlocked(NSString *host) {
 }
 - (void)installButton {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *window = [self keyWindow];
-        if (!window) return;
-        UIView *existing = [window viewWithTag:kPGButtonTag];
+        if (PGInstallingButton) return;
+        PGInstallingButton = YES;
+        UIButton *existing = [self existingButtonRemovingDuplicates];
         if (existing) {
-            [window bringSubviewToFront:existing];
+            self.button = existing;
+            [existing.window bringSubviewToFront:existing];
+            PGInstallingButton = NO;
+            return;
+        }
+        UIWindow *window = [self keyWindow];
+        if (!window) {
+            PGInstallingButton = NO;
             return;
         }
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -156,6 +264,8 @@ static BOOL PGHostIsBlocked(NSString *host) {
         [NSLayoutConstraint activateConstraints:self.buttonConstraints];
         [window bringSubviewToFront:button];
         self.button = button;
+        PGSharedButton = button;
+        PGInstallingButton = NO;
     });
 }
 - (void)collapseButton:(UIButton *)button toLeft:(BOOL)toLeft {
@@ -248,20 +358,22 @@ static void PGSwizzleClassMethod(Class cls, SEL originalSelector, SEL swizzledSe
 
 __attribute__((constructor))
 static void PrivacyGuardInitialize(void) {
+    // Registration, swizzling AND observer setup happen exactly once.
+    // (Observers used to be re-added on every run, piling up install calls.)
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         [NSURLProtocol registerClass:[PrivacyGuardURLProtocol class]];
         PGSwizzleClassMethod([NSURLSessionConfiguration class], @selector(defaultSessionConfiguration), @selector(privacyGuard_defaultSessionConfiguration));
         PGSwizzleClassMethod([NSURLSessionConfiguration class], @selector(ephemeralSessionConfiguration), @selector(privacyGuard_ephemeralSessionConfiguration));
-    });
-    dispatch_async(dispatch_get_main_queue(), ^{
-        PrivacyGuardButtonHandler *handler = [PrivacyGuardButtonHandler sharedHandler];
-        [handler installButton];
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PrivacyGuardButtonHandler *handler = [PrivacyGuardButtonHandler sharedHandler];
             [handler installButton];
-        }];
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
-            [handler installButton];
-        }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+        });
     });
 }
