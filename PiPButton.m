@@ -6,9 +6,11 @@
 
 static const NSInteger kPiPButtonTag = 0x504950;
 
-@interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate>
+@interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIButton *button;
 @property (nonatomic, strong) AVPictureInPictureController *pictureInPictureController;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *buttonConstraints;
+@property (nonatomic, assign) CGPoint dragStartCenter;
 + (instancetype)sharedHandler;
 - (void)installButton;
 @end
@@ -63,17 +65,67 @@ static const NSInteger kPiPButtonTag = 0x504950;
         button.layer.cornerRadius = 20.0;
         button.layer.zPosition = 2147483647.0;
         button.translatesAutoresizingMaskIntoConstraints = NO;
-        [button addTarget:self action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
+        UIPanGestureRecognizer *panGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+        panGesture.delegate = self;
+        [button addGestureRecognizer:panGesture];
+        UITapGestureRecognizer *tapGesture = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+        tapGesture.delegate = self;
+        [tapGesture requireGestureRecognizerToFail:panGesture];
+        [button addGestureRecognizer:tapGesture];
         [window addSubview:button];
-        [NSLayoutConstraint activateConstraints:@[
+        self.buttonConstraints = @[
             [button.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
             [button.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-16.0],
             [button.widthAnchor constraintGreaterThanOrEqualToConstant:64.0],
             [button.heightAnchor constraintEqualToConstant:40.0]
-        ]];
+        ];
+        [NSLayoutConstraint activateConstraints:self.buttonConstraints];
         [window bringSubviewToFront:button];
         self.button = button;
     });
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)gesture {
+    UIView *button = gesture.view;
+    UIWindow *window = button.window;
+    if (!button || !window) {
+        return;
+    }
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        self.dragStartCenter = button.center;
+        if (self.buttonConstraints) {
+            [NSLayoutConstraint deactivateConstraints:self.buttonConstraints];
+            self.buttonConstraints = nil;
+        }
+        button.translatesAutoresizingMaskIntoConstraints = YES;
+        [window bringSubviewToFront:button];
+    }
+    if (gesture.state == UIGestureRecognizerStateChanged || gesture.state == UIGestureRecognizerStateEnded) {
+        CGPoint translation = [gesture translationInView:window];
+        CGPoint center = CGPointMake(self.dragStartCenter.x + translation.x,
+                                     self.dragStartCenter.y + translation.y);
+        UIEdgeInsets safeArea = window.safeAreaInsets;
+        CGFloat halfWidth = CGRectGetWidth(button.bounds) / 2.0;
+        CGFloat halfHeight = CGRectGetHeight(button.bounds) / 2.0;
+        CGFloat minX = safeArea.left + halfWidth;
+        CGFloat maxX = CGRectGetWidth(window.bounds) - safeArea.right - halfWidth;
+        CGFloat minY = safeArea.top + halfHeight;
+        CGFloat maxY = CGRectGetHeight(window.bounds) - safeArea.bottom - halfHeight;
+        center.x = MIN(MAX(center.x, minX), maxX);
+        center.y = MIN(MAX(center.y, minY), maxY);
+        button.center = center;
+    }
+}
+
+- (void)handleTap:(UITapGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateEnded) {
+        [self buttonTapped:(UIButton *)gesture.view];
+    }
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)collectViewsFrom:(UIView *)view into:(NSMutableArray<UIView *> *)result {
