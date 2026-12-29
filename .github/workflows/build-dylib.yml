@@ -1,0 +1,31 @@
+name: Build PiPButton dylib
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - PiPButton.m
+      - .github/workflows/build-dylib.yml
+  workflow_dispatch:
+
+jobs:
+  build-dylib:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build PiPButton.dylib
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -o PiPButton.dylib PiPButton.m
+          file PiPButton.dylib
+          ls -lh PiPButton.dylib
+
+      - name: Upload PiPButton.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: PiPButton-dylib
+          path: PiPButton.dylib
+          if-no-files-found: error
