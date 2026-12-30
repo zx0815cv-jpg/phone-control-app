@@ -103,7 +103,7 @@ NSData *d = UIImagePNGRepresentation(up);
 if (d) {
 [d writeToFile:MusefixOverlayPath() atomically:YES];
 WKWebView *w = self.wv;
-if (w) [w evaluateJavaScript:[NSString stringWithFormat:@"window.__musefixSetImg&&window.__musefixSetImg('data:image/png;base64,%@');", d.base64EncodedString] completionHandler:nil];
+if (w) [w evaluateJavaScript:[NSString stringWithFormat:@"window.__musefixSetImg&&window.__musefixSetImg('data:image/png;base64,%@');", dbase64EncodedStringWithOptions:0] completionHandler:nil];
 }
 }
 __weak MusefixPicker *ws = self;
@@ -129,7 +129,7 @@ if (!wv || objc_getAssociatedObject(wv, &kInst)) return;
 objc_setAssociatedObject(wv, &kInst, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 NSString *img = @"";
 NSData *d = [NSData dataWithContentsOfFile:MusefixOverlayPath()];
-if (d) img = [@"data:image/png;base64," stringByAppendingString:d.base64EncodedString];
+if (d) img = [@"data:image/png;base64," stringByAppendingString:dbase64EncodedStringWithOptions:0];
 WKUserContentController *cc = wv.configuration.userContentController;
 [cc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:MusefixJS(), img] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
 [cc addScriptMessageHandler:MusefixShared() name:@"musefixPick"];
