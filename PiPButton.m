@@ -5,6 +5,46 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreMedia/CoreMedia.h>
 #import <objc/runtime.h>
+static void PiPInstallLocalStreamObserver(WKWebView *web) {
+    WKUserContentController *controller = web.configuration.userContentController;
+    static char installed;
+    if (!controller || objc_getAssociatedObject(controller, &installed)) return;
+    objc_setAssociatedObject(controller, &installed, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *script =
+        @"(()=>{const md=navigator.mediaDevices;if(!md||window.__phonePiPLocal)return;"
+        @"const streams=new WeakSet(),tracks=new WeakSet(),ids=new Set(),wrapped=new WeakSet();"
+        @"window.__phonePiPLocal=s=>!!s&&(streams.has(s)||(typeof s.getVideoTracks==='function'&&s.getVideoTracks().some(t=>tracks.has(t)||ids.has(t.id))));"
+        @"const remember=s=>{try{if(s){streams.add(s);s.getVideoTracks().forEach(t=>{tracks.add(t);ids.add(t.id);});}}catch(e){}};"
+        @"const install=()=>{const original=md.getUserMedia;if(typeof original!=='function'||wrapped.has(original))return;"
+        @"const observe=function(...args){const result=Reflect.apply(original,this,args);result.then(remember,()=>{});return result;};"
+        @"wrapped.add(observe);md.getUserMedia=observe;};"
+        @"install();Promise.resolve().then(install);document.addEventListener('DOMContentLoaded',install,{once:true});})();";
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
+}
+
+static IMP PiPOriginalWebInitFrame;
+static IMP PiPOriginalWebInitCoder;
+
+static WKWebView *PiPWebInitFrame(id self, SEL cmd, CGRect frame, WKWebViewConfiguration *config) {
+    WKWebView *web = ((WKWebView *(*)(id, SEL, CGRect, WKWebViewConfiguration *))PiPOriginalWebInitFrame)(self, cmd, frame, config);
+    PiPInstallLocalStreamObserver(web);
+    return web;
+}
+
+static WKWebView *PiPWebInitCoder(id self, SEL cmd, NSCoder *coder) {
+    WKWebView *web = ((WKWebView *(*)(id, SEL, NSCoder *))PiPOriginalWebInitCoder)(self, cmd, coder);
+    PiPInstallLocalStreamObserver(web);
+    return web;
+}
+
+__attribute__((constructor)) static void PiPObserveLocalStreams(void) {
+    Class cls = WKWebView.class;
+    Method frame = class_getInstanceMethod(cls, @selector(initWithFrame:configuration:));
+    Method coder = class_getInstanceMethod(cls, @selector(initWithCoder:));
+    if (frame) PiPOriginalWebInitFrame = method_setImplementation(frame, (IMP)PiPWebInitFrame);
+    if (coder) PiPOriginalWebInitCoder = method_setImplementation(coder, (IMP)PiPWebInitCoder);
+}
+
 @interface AVAudioSession (PiPMix)
 - (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category error:(NSError **)error;
 - (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category withOptions:(AVAudioSessionCategoryOptions)options error:(NSError **)error;
@@ -492,6 +532,7 @@ static BOOL PiPInstallingButton = NO;
         @"const mode='picture-in-picture'; let best=null, area=0, index=-1;"
         @"const videos=Array.from(document.querySelectorAll('video'));"
         @"for (let i=0;i<videos.length;i++) { const v=videos[i];"
+        @"if(window.__phonePiPLocal && window.__phonePiPLocal(v.srcObject)) continue;"
         @"if(v.readyState<2 || v.videoWidth<=0 || v.paused || v.ended) continue;"
         @"const r=v.getBoundingClientRect(); let l=Math.max(0,r.left),t=Math.max(0,r.top),rr=Math.min(innerWidth,r.right),b=Math.min(innerHeight,r.bottom);"
         @"for(let n=v;n;n=n.parentElement){const s=getComputedStyle(n);"
