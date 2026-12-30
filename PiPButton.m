@@ -396,3 +396,257 @@ static BOOL PiPInstallingButton = NO;
             if (!source) continue;
             self.pictureInPictureContentSource = source;
             AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+            if ([self startController:controller]) return YES;
+        }
+    }
+    return NO;
+}
+
+#pragma mark AVPictureInPictureSampleBufferPlaybackDelegate
+
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)pictureInPictureController {
+    return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
+}
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)pictureInPictureController {
+    return NO;
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing {
+}
+
+#pragma mark VideoCall fallback (no player / sample-buffer layer at all)
+
+- (UIImage *)validSnapshotInWindow:(UIWindow *)window {
+    if (!window || window.hidden || CGRectIsEmpty(window.bounds) ||
+        window.windowScene.activationState == UISceneActivationStateBackground ||
+        UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return nil;
+    BOOL buttonHidden = self.button.hidden;
+    self.button.hidden = YES;
+    __block BOOL drawn = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        drawn = [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+    }];
+    self.button.hidden = buttonHidden;
+    if (!drawn || !image.CGImage) return nil;
+    // Reject an empty/black capture without replacing the last good frame.
+    unsigned char pixels[16 * 16 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    if (!space) return nil;
+    CGContextRef probe = CGBitmapContextCreate(pixels, 16, 16, 8, 16 * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!probe) return nil;
+    CGContextDrawImage(probe, CGRectMake(0, 0, 16, 16), image.CGImage);
+    CGContextRelease(probe);
+    for (NSUInteger i = 0; i < sizeof(pixels); i += 4) {
+        if (pixels[i] > 8 || pixels[i+1] > 8 || pixels[i+2] > 8) return image;
+    }
+    return nil;
+}
+
+// Last resort so the button always does something: an
+// AVPictureInPictureVideoCallViewController (iOS 15+) showing a live
+// snapshot of the window, anchored to a tiny source view in the window.
+- (BOOL)startVideoCallPiPInWindow:(UIWindow *)window firstFrame:(UIImage *)firstFrame {
+    if (!firstFrame) return NO;
+    if (@available(iOS 15.0, *)) {
+        UIView *sourceView = [window viewWithTag:kPiPSourceTag];
+        if (!sourceView) {
+            sourceView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 2, 2)];
+            sourceView.tag = kPiPSourceTag;
+            sourceView.alpha = 0.01;
+            sourceView.userInteractionEnabled = NO;
+            [window addSubview:sourceView];
+        }
+        self.sourceView = sourceView;
+        AVPictureInPictureVideoCallViewController *videoCallVC = [[AVPictureInPictureVideoCallViewController alloc] init];
+        videoCallVC.view.backgroundColor = UIColor.blackColor;
+        UIImageView *imageView = [[UIImageView alloc] initWithFrame:videoCallVC.view.bounds];
+        imageView.contentMode = UIViewContentModeScaleAspectFit;
+        imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [videoCallVC.view addSubview:imageView];
+        self.videoCallViewController = videoCallVC;
+        self.snapshotImageView = imageView;
+        imageView.image = firstFrame;
+        [self.snapshotTimer invalidate];
+        __weak PiPButtonHandler *weakSelf = self;
+        self.snapshotTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+            UIImage *frame = [weakSelf validSnapshotInWindow:window];
+            if (frame) weakSelf.snapshotImageView.image = frame;
+        }];
+        AVPictureInPictureControllerContentSource *source =
+            [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:sourceView contentViewController:videoCallVC];
+        if (!source) return NO;
+        self.pictureInPictureContentSource = source;
+        AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+        return [self startController:controller];
+    }
+    return NO;
+}
+
+- (NSArray<WKWebView *> *)webViewsForPiPFromWindow:(UIWindow *)window {
+    NSMutableOrderedSet<UIWindow *> *windows = [NSMutableOrderedSet orderedSet];
+    if (window) [windows addObject:window];
+    // The PiP button and WebKit content need not be in the same window.
+    // UIKit visibility during resign-active does not describe DOM visibility.
+    for (UIWindow *candidate in [self allWindows]) {
+        if (!window.windowScene || candidate.windowScene == window.windowScene) [windows addObject:candidate];
+    }
+    NSMutableOrderedSet<WKWebView *> *webViews = [NSMutableOrderedSet orderedSet];
+    for (UIWindow *candidate in windows) {
+        NSMutableArray<UIView *> *views = [NSMutableArray array];
+        [self collectViewsFrom:candidate into:views];
+        for (UIView *view in views) {
+            if ([view isKindOfClass:WKWebView.class]) [webViews addObject:(WKWebView *)view];
+        }
+    }
+    if (self.lastPiPWebView && (!self.lastPiPWebView.window ||
+        self.lastPiPWebView.window.windowScene == window.windowScene)) {
+        [webViews addObject:self.lastPiPWebView];
+    }
+    return webViews.array;
+}
+
+- (void)startPreferredPiPInWindow:(UIWindow *)window {
+    if (!window || self.webPending || self.pictureInPictureController) return;
+    self.webPending = YES;
+    NSUInteger token = ++self.webAttemptToken;
+    NSArray<WKWebView *> *webViews = [self webViewsForPiPFromWindow:window];
+    UIImage *firstFrame = [self validSnapshotInWindow:window];
+    void (^finish)(void) = ^{
+        self.webPending = NO;
+    };
+    void (^fallback)(void) = ^{
+        // Do not change or activate WebRTC's audio session while looking for PiP.
+        if (webViews.count == 0) [self activateAudioSessionForPiP];
+        if (![self startPlayerLayerPiPInWindow:window] &&
+            ![self startSampleBufferPiPInWindow:window]) {
+            [self startVideoCallPiPInWindow:window firstFrame:firstFrame];
+        }
+        finish();
+    };
+    if (!webViews.count) { fallback(); return; }
+    NSString *script =
+        @"const mode='picture-in-picture'; let best=null, area=0, index=-1;"
+        @"const videos=Array.from(document.querySelectorAll('video'));"
+        @"for (let i=0;i<videos.length;i++) { const v=videos[i];"
+        @"if(window.__phonePiPLocal && window.__phonePiPLocal(v.srcObject)) continue;"
+        @"if(v.readyState<2 || v.videoWidth<=0 || v.paused || v.ended) continue;"
+        @"const r=v.getBoundingClientRect(); let l=Math.max(0,r.left),t=Math.max(0,r.top),rr=Math.min(innerWidth,r.right),b=Math.min(innerHeight,r.bottom);"
+        @"for(let n=v;n;n=n.parentElement){const s=getComputedStyle(n);"
+        @"if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0){rr=l;break;}"
+        @"if(n!==v){const q=n.getBoundingClientRect();"
+        @"if(s.overflowX!=='visible'){l=Math.max(l,q.left);rr=Math.min(rr,q.right);}"
+        @"if(s.overflowY!=='visible'){t=Math.max(t,q.top);b=Math.min(b,q.bottom);} }}"
+        @"const a=Math.max(0,rr-l)*Math.max(0,b-t); if(a>area){best=v;area=a;index=i;} }"
+        @"if(!best) return {status:'no visible playing video'};"
+        @"const info='video['+index+']'+(best.id?' #'+best.id.slice(0,48):'')+' '+best.videoWidth+'x'+best.videoHeight+(best.srcObject?' srcObject':' src');"
+        @"if(probe) return {status:'found',info,area};"
+        @"if(best.webkitPresentationMode===mode) return {status:'WebKit PiP mode',info};"
+        @"if(!best.webkitSetPresentationMode || !best.webkitSupportsPresentationMode || !best.webkitSupportsPresentationMode(mode)) return {status:'WebKit PiP unsupported',info};"
+        @"return await new Promise(resolve=>{let timer; const finish=status=>{clearTimeout(timer);best.removeEventListener('webkitpresentationmodechanged',changed);resolve({status,info});};"
+        @"const changed=()=>{if(best.webkitPresentationMode===mode) finish('WebKit PiP mode');};"
+        @"best.addEventListener('webkitpresentationmodechanged',changed);"
+        @"timer=setTimeout(()=>finish('WebKit PiP not confirmed'),700);"
+        @"try{best.webkitSetPresentationMode(mode);changed();}catch(e){finish('WebKit PiP error: '+e.name);} });";
+    if (@available(iOS 15.0, *)) {
+        dispatch_group_t group = dispatch_group_create();
+        __block WKWebView *bestWeb = nil;
+        __block CGFloat bestArea = 0;
+        __block NSUInteger failed = 0;
+        for (WKWebView *web in webViews) {
+            dispatch_group_enter(group);
+            [web callAsyncJavaScript:script arguments:@{@"probe": @YES} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+                NSDictionary *data = [result isKindOfClass:NSDictionary.class] ? result : nil;
+                if (error || !data) {
+                    failed++;
+                } else if ([data[@"area"] doubleValue] > bestArea) {
+                    bestArea = [data[@"area"] doubleValue];
+                    bestWeb = web;
+                }
+                dispatch_group_leave(group);
+            }];
+        }
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+            if (!self.webPending || self.webAttemptToken != token) return;
+            if (!bestWeb) {
+                if (failed) finish();
+                else fallback();
+                return;
+            }
+            self.lastPiPWebView = bestWeb;
+            [bestWeb callAsyncJavaScript:script arguments:@{@"probe": @NO} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+                if (!self.webPending || self.webAttemptToken != token) return;
+                finish();
+            }];
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (self.webPending && self.webAttemptToken == token) finish();
+        });
+    } else finish();
+}
+
+- (void)buttonTapped:(UIButton *)sender {
+    if (self.pictureInPictureController.isPictureInPictureActive) {
+        [self.pictureInPictureController stopPictureInPicture];
+        return;
+    }
+    [self startPiPForBackground];
+}
+
+- (void)startPiPForBackground {
+    if (![AVPictureInPictureController isPictureInPictureSupported]) return;
+    [self startPreferredPiPInWindow:self.button.window ?: [self keyWindow]];
+}
+
+#pragma mark AVPictureInPictureControllerDelegate
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    [self.snapshotTimer invalidate];
+    self.snapshotTimer = nil;
+    self.snapshotImageView = nil;
+    self.videoCallViewController = nil;
+    self.pictureInPictureContentSource = nil;
+    self.pictureInPictureController = nil;
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    [self pictureInPictureControllerDidStopPictureInPicture:pictureInPictureController];
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler {
+    completionHandler(YES);
+}
+
+@end
+
+__attribute__((constructor))
+static void PiPButtonInitialize(void) {
+    // Observers are registered exactly once; registering them on every
+    // constructor run / activation was another path to duplicate buttons.
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        PiPMixInstall();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PiPButtonHandler *handler = [PiPButtonHandler sharedHandler];
+            [handler installButton];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                              object:nil
+                                                               queue:NSOperationQueue.mainQueue
+                                                          usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
+                                                              object:nil
+                                                               queue:NSOperationQueue.mainQueue
+                                                          usingBlock:^(NSNotification *notification) {
+                [handler installButton];
+            }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *notification) {
+                [handler startPiPForBackground];
+            }];
+        });
+    });
+}
