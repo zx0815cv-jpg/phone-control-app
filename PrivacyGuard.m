@@ -4,9 +4,7 @@
 
 // PrivacyGuard-v3 (anti-collection): v2 features plus speech-recognition, // third-party text/voice collection, and local photo-save blocking. // Speech/Photos classes are looked up at runtime only; those frameworks // are NOT linked, so loading never fails when they are absent. // PrivacyGuard blocks analytics/tracking requests by host name only.
 // It never reads or stores request bodies, user messages, or face data.
-// Login / auth endpoints are whitelisted FIRST and are never blocked,
-// even when their host also matches a tracking token (e.g. Firebase Auth,
-// Facebook Login via graph.facebook.com / connect.facebook.net).
+// No wildcard or path-based login exemptions.
 
 static BOOL PGEnabled = YES;
 static const NSInteger kPGButtonTag = 0x504755;
@@ -19,94 +17,60 @@ static const CGFloat kPGCollapsedHeight = 64.0;
 static __weak UIButton *PGSharedButton = nil;
 static BOOL PGInstallingButton = NO;
 
-static BOOL PGHostMatchesDomain(NSString *host, NSString *domain) {
-    return [host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]];
-}
-
-static BOOL PGHostIsWhitelisted(NSString *lowercaseHost) {
-    static NSArray<NSString *> *whitelistedDomains;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        whitelistedDomains = @[
-            // Apple / Google / Microsoft sign-in
-            @"appleid.apple.com", @"idmsa.apple.com", @"gsa.apple.com",
-            @"accounts.google.com", @"oauth2.googleapis.com",
-            @"www.googleapis.com", @"login.microsoftonline.com",
-            @"login.live.com", @"account.microsoft.com",
-            // Firebase Auth (host contains the blocked token "firebase")
-            @"identitytoolkit.googleapis.com", @"securetoken.googleapis.com",
-            @"firebaseapp.com", @"firebaseio.com",
-            // Facebook / Instagram login (graph/connect were blocked)
-            @"facebook.com", @"facebook.net", @"instagram.com",
-            // Other common social / messaging logins
-            @"twitter.com", @"x.com", @"line.me", @"naver.com",
-            @"kakao.com", @"github.com", @"gitlab.com",
-            @"auth0.com", @"okta.com", @"onelogin.com", @"pingidentity.com",
-            @"amazon.com", @"paypal.com", @"discord.com", @"telegram.org",
-            @"wechat.com", @"qq.com", @"weibo.com", @"alipay.com"
-        ];
-    });
-    for (NSString *domain in whitelistedDomains) {
-        if (PGHostMatchesDomain(lowercaseHost, domain)) return YES;
-    }
-    // Generic login subdomains of any service: login.*, auth.*, accounts.*,
-    // oauth.*, sso.*, signin.*, passport.* ...
-    NSArray<NSString *> *labels = [lowercaseHost componentsSeparatedByString:@"."];
-    static NSSet<NSString *> *loginLabels;
-    static dispatch_once_t labelOnceToken;
-    dispatch_once(&labelOnceToken, ^{
-        loginLabels = [NSSet setWithArray:@[@"login", @"auth", @"oauth", @"oauth2",
-                                            @"accounts", @"account", @"signin", @"sign-in",
-                                            @"sso", @"passport", @"identity", @"idp",
-                                            @"openid", @"saml", @"oidc"]];
-    });
-    for (NSString *label in labels) {
-        if ([loginLabels containsObject:label]) return YES;
-    }
-    return NO;
-}
-
-static BOOL PGRequestIsWhitelisted(NSURLRequest *request) {
-    NSString *host = request.URL.host.lowercaseString;
+static BOOL PGRequestIsBlocked(NSURLRequest *request) {
+    if (!PGEnabled) return NO;
+    NSURL *url = request.URL;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"]) return NO;
+    NSString *host = url.host.lowercaseString;
+    if ([host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
     if (host.length == 0) return NO;
-    if (PGHostIsWhitelisted(host)) return YES;
-    // Login endpoints on an otherwise-tracked host, identified by path.
-    NSString *path = request.URL.path.lowercaseString ?: @"";
-    static NSArray<NSString *> *loginPaths;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        loginPaths = @[@"/login", @"/signin", @"/sign-in", @"/oauth", @"/auth/",
-                       @"/authorize", @"/token", @"/sso", @"/openid", @"/saml",
-                       @"/accounts/", @"/identitytoolkit", @"/securetoken"];
-    });
-    for (NSString *loginPath in loginPaths) {
-        if ([path containsString:loginPath]) return YES;
-    }
-    return NO;
-}
 
-static BOOL PGHostIsBlocked(NSString *host) {
-    if (!PGEnabled || host.length == 0) return NO;
-    NSString *lowercaseHost = host.lowercaseString;
-    if (PGHostIsWhitelisted(lowercaseHost)) return NO;
-    static NSArray<NSString *> *blockedTokens;
+    static NSSet<NSString *> *authHosts;
+    static NSSet<NSString *> *blockedHosts;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        blockedTokens = @[
-            @"analytics", @"tracking", @"tracker", @"sentry", @"firebase",
-            @"crashlytics", @"google-analytics", @"googletagmanager",
-            @"doubleclick", @"app-measurement", @"mixpanel", @"amplitude",
-            @"segment.io", @"segment.com", @"hotjar", @"fullstory",
-            @"bugsnag", @"datadog", @"newrelic", @"adjust.com",
-            @"appsflyer", @"branch.io", @"onesignal", @"clarity.ms",
-            @"bat.bing.com", @"connect.facebook.net", @"graph.facebook.com",
-            @"adsystem", @"adservice", @"telemetry", @"speech", @"transcribe", @"transcription", @"asr", @"stt", @"moderation", @"content-analysis", @"contentanalysis", @"content_analysis", @"content-moderation", @"text-analysis", @"sentiment", @"whisper", @"deepgram", @"assemblyai", @"speechmatics", @"rev.ai", @"otter.ai", @"fireflies", @"sonix", @"trint", @"descript", @"cognitiveservices", @"speech.googleapis", @"texttospeech", @"text-to-speech", @"voice-recognition", @"voicerecognition", @"dictation", @"nlp", @"natural-language", @"language-understanding", @"sightengine", @"hive-moderation", @"perspectiveapi", @"commentanalyzer", @"clarifai", @"everypixel"
-        ];
+        // Firebase Auth API and token refresh only; no project-wide exceptions.
+        authHosts = [NSSet setWithArray:@[@"identitytoolkit.googleapis.com",
+                                         @"securetoken.googleapis.com"]];
+        // Exact hosts only. List each verified tracking subdomain separately.
+        blockedHosts = [NSSet setWithArray:@[
+            @"segment.io",
+            @"segment.com",
+            @"adjust.com",
+            @"branch.io",
+            @"clarity.ms",
+            @"bat.bing.com",
+            @"connect.facebook.net",
+            @"graph.facebook.com",
+            @"rev.ai",
+            @"otter.ai",
+            @"www.google-analytics.com",
+            @"ssl.google-analytics.com",
+            @"analytics.google.com",
+            @"www.googletagmanager.com",
+            @"stats.g.doubleclick.net",
+            @"googleads.g.doubleclick.net",
+            @"app-measurement.com",
+            @"firebaseinstallations.googleapis.com",
+            @"firebaselogging.googleapis.com",
+            @"firebaseremoteconfig.googleapis.com",
+            @"firebasecrashlytics.googleapis.com",
+            @"crashlyticsreports-pa.googleapis.com",
+            @"api.mixpanel.com",
+            @"api-js.mixpanel.com",
+            @"api.amplitude.com",
+            @"api2.amplitude.com",
+            @"api.segment.io",
+            @"speech.googleapis.com",
+            @"texttospeech.googleapis.com",
+            @"commentanalyzer.googleapis.com",
+            @"api.deepgram.com",
+            @"api.assemblyai.com"
+        ]];
     });
-    for (NSString *token in blockedTokens) {
-        if ([lowercaseHost containsString:token]) return YES;
-    }
-    return NO;
+    if ([scheme isEqualToString:@"https"] && [authHosts containsObject:host]) return NO;
+    return [blockedHosts containsObject:host];
 }
 
 /* PrivacyGuard-v3 anti-collection hooks. Speech and Photos frameworks are never linked or imported: classes are resolved with NSClassFromString at runtime (retried when the app becomes active, in case they load late), so a missing framework cannot break dylib loading. No other hooks. */ extern void *dlsym(void *, const char *); extern id objc_msgSend(id, SEL, ...); static NSError *PGBlockedError(NSString *what){ return [NSError errorWithDomain:@"PrivacyGuard" code:3 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@ blocked by PrivacyGuard-v3", what]}]; } static IMP PGOrigSpeechAuthStatus=NULL; static IMP PGOrigSpeechRequestAuth=NULL; static IMP PGOrigSpeechTaskResult=NULL; static IMP PGOrigSpeechTaskDelegate=NULL; static IMP PGOrigSpeechOnDevice=NULL; static IMP PGOrigPhotoPerformChanges=NULL; static IMP PGOrigPhotoPerformChangesAndWait=NULL; static NSInteger PG_SpeechAuthorizationStatus(id self, SEL _cmd){ if(!PGEnabled && PGOrigSpeechAuthStatus) return ((NSInteger (*)(id, SEL))PGOrigSpeechAuthStatus)(self, _cmd); return 1; } static void PG_SpeechRequestAuthorization(id self, SEL _cmd, void (^handler)(NSInteger)){ if(!PGEnabled && PGOrigSpeechRequestAuth){ ((void (*)(id, SEL, void (^)(NSInteger)))PGOrigSpeechRequestAuth)(self, _cmd, handler); return; } if(handler) handler(1); } static id PG_SpeechRecognitionTaskResult(id self, SEL _cmd, id request, void (^handler)(id, NSError *)){ if(!PGEnabled && PGOrigSpeechTaskResult) return ((id (*)(id, SEL, id, void (^)(id, NSError *)))PGOrigSpeechTaskResult)(self, _cmd, request, handler); if(handler) handler(nil, PGBlockedError(@"Speech recognition")); return nil; } static id PG_SpeechRecognitionTaskDelegate(id self, SEL _cmd, id request, id delegate){ if(!PGEnabled && PGOrigSpeechTaskDelegate) return ((id (*)(id, SEL, id, id))PGOrigSpeechTaskDelegate)(self, _cmd, request, delegate); SEL s=NSSelectorFromString(@"speechRecognitionTask:didFinishSuccessfully:"); if(delegate && [delegate respondsToSelector:s]){ ((void (*)(id, SEL, id, BOOL))objc_msgSend)(delegate, s, nil, NO); } return nil; } static BOOL PG_SpeechSupportsOnDevice(id self, SEL _cmd){ if(!PGEnabled && PGOrigSpeechOnDevice) return ((BOOL (*)(id, SEL))PGOrigSpeechOnDevice)(self, _cmd); return NO; } static void PG_PhotoPerformChanges(id self, SEL _cmd, void (^changes)(void), void (^completion)(BOOL, NSError *)){ if(!PGEnabled && PGOrigPhotoPerformChanges){ ((void (*)(id, SEL, void (^)(void), void (^)(BOOL, NSError *)))PGOrigPhotoPerformChanges)(self, _cmd, changes, completion); return; } if(completion) completion(NO, PGBlockedError(@"Photo library write")); } static BOOL PG_PhotoPerformChangesAndWait(id self, SEL _cmd, void (^changes)(void), NSError **error){ if(!PGEnabled && PGOrigPhotoPerformChangesAndWait) return ((BOOL (*)(id, SEL, void (^)(void), NSError **))PGOrigPhotoPerformChangesAndWait)(self, _cmd, changes, error); if(error) *error=PGBlockedError(@"Photo library write"); return NO; } static void PGReplaceMethod(Class cls, SEL sel, IMP repl, IMP *store, BOOL isClassMethod){ if(!cls || *store) return; Method m=isClassMethod ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel); if(!m) return; *store=method_getImplementation(m); method_setImplementation(m, repl); } static void PGInstallAntiCollectionHooks(void){ Class speech=NSClassFromString(@"SFSpeechRecognizer"); PGReplaceMethod(speech, NSSelectorFromString(@"authorizationStatus"), (IMP)PG_SpeechAuthorizationStatus, &PGOrigSpeechAuthStatus, YES); PGReplaceMethod(speech, NSSelectorFromString(@"requestAuthorization:"), (IMP)PG_SpeechRequestAuthorization, &PGOrigSpeechRequestAuth, YES); PGReplaceMethod(speech, NSSelectorFromString(@"recognitionTaskWithRequest:resultHandler:"), (IMP)PG_SpeechRecognitionTaskResult, &PGOrigSpeechTaskResult, NO); PGReplaceMethod(speech, NSSelectorFromString(@"recognitionTaskWithRequest:delegate:"), (IMP)PG_SpeechRecognitionTaskDelegate, &PGOrigSpeechTaskDelegate, NO); PGReplaceMethod(speech, NSSelectorFromString(@"supportsOnDeviceRecognition"), (IMP)PG_SpeechSupportsOnDevice, &PGOrigSpeechOnDevice, NO); Class photos=NSClassFromString(@"PHPhotoLibrary"); PGReplaceMethod(photos, NSSelectorFromString(@"performChanges:completionHandler:"), (IMP)PG_PhotoPerformChanges, &PGOrigPhotoPerformChanges, NO); PGReplaceMethod(photos, NSSelectorFromString(@"performChangesAndWait:error:"), (IMP)PG_PhotoPerformChangesAndWait, &PGOrigPhotoPerformChangesAndWait, NO); } typedef void (*PGWriteImageFunc)(UIImage *, id, SEL, void *); static void PG_UIImageWriteToSavedPhotosAlbum(UIImage *image, id target, SEL selector, void *context){ if(PGEnabled){ if(target && selector && [target respondsToSelector:selector]){ ((void (*)(id, SEL, UIImage *, NSError *, void *))objc_msgSend)(target, selector, image, PGBlockedError(@"Save image to photo library"), context); } return; } static PGWriteImageFunc orig=NULL; if(!orig) orig=(PGWriteImageFunc)dlsym((void *)-1, "UIImageWriteToSavedPhotosAlbum"); if(orig) orig(image, target, selector, context); } typedef struct { const void *replacement; const void *original; } PGInterpose; __attribute__((used)) static PGInterpose PGInterposeWriteImage __attribute__((section("__DATA,__interpose"))) = { (const void *)PG_UIImageWriteToSavedPhotosAlbum, (const void *)UIImageWriteToSavedPhotosAlbum }; @interface PrivacyGuardURLProtocol : NSURLProtocol
@@ -114,9 +78,7 @@ static BOOL PGHostIsBlocked(NSString *host) {
 
 @implementation PrivacyGuardURLProtocol
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
-    // Whitelist wins: never intercept a login/auth request.
-    if (PGRequestIsWhitelisted(request)) return NO;
-    return PGHostIsBlocked(request.URL.host);
+    return PGRequestIsBlocked(request);
 }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
     return request;
