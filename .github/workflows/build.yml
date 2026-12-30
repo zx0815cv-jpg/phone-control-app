@@ -14,7 +14,7 @@ jobs:
       - name: Build dylibs
         run: |
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -o PiPButton.dylib PiPButton.m
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -framework CoreMedia -o PiPButton.dylib PiPButton.m
           clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics -o PrivacyGuard.dylib PrivacyGuard.m
           file PiPButton.dylib PrivacyGuard.dylib
           ls -lh PiPButton.dylib PrivacyGuard.dylib
