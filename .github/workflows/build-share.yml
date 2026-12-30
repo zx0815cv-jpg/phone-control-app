@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -dynamiclib -fobjc-arc -framework UIKit -framework AVFoundation -framework CoreImage -framework CoreMedia -framework CoreVideo ShareImage.m -o ShareImage-v1.dylib
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -dynamiclib -fobjc-arc -framework UIKit -framework AVFoundation -framework CoreImage -framework CoreMedia -framework CoreVideo -framework CoreGraphics ShareImage.m -o ShareImage-v1.dylib
           file ShareImage-v1.dylib; shasum -a 256 ShareImage-v1.dylib; ls -l ShareImage-v1.dylib
       - uses: actions/upload-artifact@v4
         with: { name: ShareImage-dylib, path: ShareImage-v1.dylib }
