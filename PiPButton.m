@@ -4,6 +4,33 @@
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreMedia/CoreMedia.h>
+#import <objc/runtime.h>
+static void PiPMixInstall(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class cls = [AVAudioSession class];
+        Method m1 = class_getInstanceMethod(cls, @selector(setCategory:mode:options:error:));
+        Method m2 = class_getInstanceMethod(cls, @selector(piPMix_setCategory:mode:options:error:));
+        if (m1 && m2) method_exchangeImplementations(m1, m2);
+        Method m3 = class_getInstanceMethod(cls, @selector(setCategory:withOptions:error:));
+        Method m4 = class_getInstanceMethod(cls, @selector(piPMix_setCategory:withOptions:error:));
+        if (m3 && m4) method_exchangeImplementations(m3, m4);
+    });
+}
+@implementation AVAudioSession (PiPMix)
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode options:(AVAudioSessionCategoryOptions)options error:(NSError **)outError {
+    if ([category isEqualToString:AVAudioSessionCategoryPlayback] || [category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+        options |= AVAudioSessionCategoryOptionMixWithOthers;
+    }
+    return [self piPMix_setCategory:category mode:mode options:options error:outError];
+}
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category withOptions:(AVAudioSessionCategoryOptions)options error:(NSError **)outError {
+    if ([category isEqualToString:AVAudioSessionCategoryPlayback] || [category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+        options |= AVAudioSessionCategoryOptionMixWithOthers;
+    }
+    return [self piPMix_setCategory:category withOptions:options error:outError];
+}
+@end
 
 static const NSInteger kPiPButtonTag = 0x504950;
 static const NSInteger kPiPSourceTag = 0x504951;
@@ -427,6 +454,20 @@ static BOOL PiPInstallingButton = NO;
     }];
 }
 
+- (void)startPiPForBackground {
+    if (self.pictureInPictureController.isPictureInPictureActive) return;
+    if (![AVPictureInPictureController isPictureInPictureSupported]) return;
+    UIWindow *window = self.button.window ?: [self keyWindow];
+    if (!window) return;
+    [self activateAudioSessionForPiP];
+    if ([self startPlayerLayerPiPInWindow:window]) return;
+    if ([self startSampleBufferPiPInWindow:window]) return;
+    __weak PiPButtonHandler *weakSelf = self;
+    [self startWebPiPInWindow:window fallback:^{
+        [weakSelf startVideoCallPiPInWindow:window];
+    }];
+}
+
 #pragma mark AVPictureInPictureControllerDelegate
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
@@ -454,6 +495,7 @@ static void PiPButtonInitialize(void) {
     // constructor run / activation was another path to duplicate buttons.
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
+        PiPMixInstall();
         dispatch_async(dispatch_get_main_queue(), ^{
             PiPButtonHandler *handler = [PiPButtonHandler sharedHandler];
             [handler installButton];
@@ -468,6 +510,9 @@ static void PiPButtonInitialize(void) {
                                                                queue:NSOperationQueue.mainQueue
                                                           usingBlock:^(NSNotification *notification) {
                 [handler installButton];
+            }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *notification) {
+                [handler startPiPForBackground];
             }];
         });
     });
