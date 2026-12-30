@@ -5,32 +5,58 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreMedia/CoreMedia.h>
 #import <objc/runtime.h>
+@interface AVAudioSession (PiPMix)
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category error:(NSError **)error;
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category withOptions:(AVAudioSessionCategoryOptions)options error:(NSError **)error;
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode options:(AVAudioSessionCategoryOptions)options error:(NSError **)error;
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode routeSharingPolicy:(AVAudioSessionRouteSharingPolicy)policy options:(AVAudioSessionCategoryOptions)options error:(NSError **)error;
+@end
+
+static BOOL PiPCategoryAllowsMixing(AVAudioSessionCategory category) {
+    return [category isEqualToString:AVAudioSessionCategoryPlayback] ||
+           [category isEqualToString:AVAudioSessionCategoryPlayAndRecord] ||
+           [category isEqualToString:AVAudioSessionCategoryMultiRoute];
+}
+
+@implementation AVAudioSession (PiPMix)
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category error:(NSError **)error {
+    if (!PiPCategoryAllowsMixing(category)) return [self piPMix_setCategory:category error:error];
+    return [self setCategory:category withOptions:AVAudioSessionCategoryOptionMixWithOthers error:error];
+}
+
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category withOptions:(AVAudioSessionCategoryOptions)options error:(NSError **)error {
+    if (PiPCategoryAllowsMixing(category)) options |= AVAudioSessionCategoryOptionMixWithOthers;
+    return [self piPMix_setCategory:category withOptions:options error:error];
+}
+
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode options:(AVAudioSessionCategoryOptions)options error:(NSError **)error {
+    if (PiPCategoryAllowsMixing(category)) options |= AVAudioSessionCategoryOptionMixWithOthers;
+    return [self piPMix_setCategory:category mode:mode options:options error:error];
+}
+
+- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode routeSharingPolicy:(AVAudioSessionRouteSharingPolicy)policy options:(AVAudioSessionCategoryOptions)options error:(NSError **)error {
+    if (policy == AVAudioSessionRouteSharingPolicyDefault && PiPCategoryAllowsMixing(category)) {
+        options |= AVAudioSessionCategoryOptionMixWithOthers;
+    }
+    return [self piPMix_setCategory:category mode:mode routeSharingPolicy:policy options:options error:error];
+}
+@end
+
 static void PiPMixInstall(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        Class cls = [AVAudioSession class];
-        Method m1 = class_getInstanceMethod(cls, @selector(setCategory:mode:options:error:));
-        Method m2 = class_getInstanceMethod(cls, @selector(piPMix_setCategory:mode:options:error:));
-        if (m1 && m2) method_exchangeImplementations(m1, m2);
-        Method m3 = class_getInstanceMethod(cls, @selector(setCategory:withOptions:error:));
-        Method m4 = class_getInstanceMethod(cls, @selector(piPMix_setCategory:withOptions:error:));
-        if (m3 && m4) method_exchangeImplementations(m3, m4);
+        Class cls = AVAudioSession.class;
+        SEL originals[] = {@selector(setCategory:error:), @selector(setCategory:withOptions:error:),
+            @selector(setCategory:mode:options:error:), @selector(setCategory:mode:routeSharingPolicy:options:error:)};
+        SEL replacements[] = {@selector(piPMix_setCategory:error:), @selector(piPMix_setCategory:withOptions:error:),
+            @selector(piPMix_setCategory:mode:options:error:), @selector(piPMix_setCategory:mode:routeSharingPolicy:options:error:)};
+        for (NSUInteger i = 0; i < sizeof(originals)/sizeof(originals[0]); i++) {
+            Method original = class_getInstanceMethod(cls, originals[i]);
+            Method replacement = class_getInstanceMethod(cls, replacements[i]);
+            if (original && replacement) method_exchangeImplementations(original, replacement);
+        }
     });
 }
-@implementation AVAudioSession (PiPMix)
-- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode options:(AVAudioSessionCategoryOptions)options error:(NSError **)outError {
-    if ([category isEqualToString:AVAudioSessionCategoryPlayback] || [category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
-        options |= AVAudioSessionCategoryOptionMixWithOthers;
-    }
-    return [self piPMix_setCategory:category mode:mode options:options error:outError];
-}
-- (BOOL)piPMix_setCategory:(AVAudioSessionCategory)category withOptions:(AVAudioSessionCategoryOptions)options error:(NSError **)outError {
-    if ([category isEqualToString:AVAudioSessionCategoryPlayback] || [category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
-        options |= AVAudioSessionCategoryOptionMixWithOthers;
-    }
-    return [self piPMix_setCategory:category withOptions:options error:outError];
-}
-@end
 
 static const NSInteger kPiPButtonTag = 0x504950;
 static const NSInteger kPiPSourceTag = 0x504951;
@@ -46,6 +72,8 @@ static BOOL PiPInstallingButton = NO;
 @interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIButton *button;
 @property (nonatomic, strong) UILabel *debugLabel;
+@property (nonatomic, copy) NSString *debugRoute;
+@property (nonatomic, strong) NSTimer *audioDebugTimer;
 @property (nonatomic) BOOL webPending;
 @property (nonatomic) NSUInteger webAttemptToken;
 @property (nonatomic, strong) AVPictureInPictureController *pictureInPictureController;
@@ -60,6 +88,7 @@ static BOOL PiPInstallingButton = NO;
 @property (nonatomic, assign) BOOL collapsedOnLeft;
 + (instancetype)sharedHandler;
 - (void)installButton;
+- (void)refreshPiPAudioDebug;
 @end
 
 @implementation PiPButtonHandler
@@ -253,10 +282,14 @@ static BOOL PiPInstallingButton = NO;
     // PiP is often reported as not possible until a playback audio session
     // is active. MixWithOthers avoids interrupting the host app's audio.
     AVAudioSession *session = AVAudioSession.sharedInstance;
-    [session setCategory:AVAudioSessionCategoryPlayback
-                    mode:AVAudioSessionModeMoviePlayback
-                 options:AVAudioSessionCategoryOptionMixWithOthers
-                   error:nil];
+    // Do not replace an input-capable session while WebRTC is using the mic.
+    NSString *category = session.category;
+    if (![category isEqualToString:AVAudioSessionCategoryPlayAndRecord] &&
+        ![category isEqualToString:AVAudioSessionCategoryRecord] &&
+        ![category isEqualToString:AVAudioSessionCategoryMultiRoute]) {
+        [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback
+                     options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    }
     [session setActive:YES error:nil];
 }
 
@@ -355,7 +388,7 @@ static BOOL PiPInstallingButton = NO;
         label.textColor = UIColor.greenColor;
         label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
         label.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightMedium];
-        label.numberOfLines = 2;
+        label.numberOfLines = 0;
         label.userInteractionEnabled = NO;
         [window addSubview:label];
         [NSLayoutConstraint activateConstraints:@[
@@ -365,8 +398,25 @@ static BOOL PiPInstallingButton = NO;
         ]];
         self.debugLabel = label;
     }
-    self.debugLabel.text = text;
+    self.debugRoute = text;
+    if (!self.audioDebugTimer) {
+        __weak PiPButtonHandler *weakSelf = self;
+        self.audioDebugTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+            [weakSelf refreshPiPAudioDebug];
+        }];
+    }
+    [self refreshPiPAudioDebug];
     [window bringSubviewToFront:self.debugLabel];
+}
+
+- (void)refreshPiPAudioDebug {
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    NSString *category = session.category;
+    BOOL mixes = (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers) != 0 ||
+                 [category isEqualToString:AVAudioSessionCategoryAmbient];
+    self.debugLabel.text = [NSString stringWithFormat:@"%@\nAudio: %@ / %@ | Mix %@ | input %@",
+        self.debugRoute ?: @"PiP idle", category, session.mode, mixes ? @"ON" : @"OFF",
+        session.currentRoute.inputs.count ? @"routed" : @"none"];
 }
 
 - (UIImage *)validSnapshotInWindow:(UIWindow *)window {
