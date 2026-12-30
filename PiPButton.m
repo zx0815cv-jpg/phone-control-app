@@ -71,9 +71,6 @@ static BOOL PiPInstallingButton = NO;
 
 @interface PiPButtonHandler : NSObject <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIButton *button;
-@property (nonatomic, strong) UILabel *debugLabel;
-@property (nonatomic, copy) NSString *debugRoute;
-@property (nonatomic, strong) NSTimer *audioDebugTimer;
 @property (nonatomic) BOOL webPending;
 @property (nonatomic, weak) WKWebView *lastPiPWebView;
 @property (nonatomic) NSUInteger webAttemptToken;
@@ -89,7 +86,6 @@ static BOOL PiPInstallingButton = NO;
 @property (nonatomic, assign) BOOL collapsedOnLeft;
 + (instancetype)sharedHandler;
 - (void)installButton;
-- (void)refreshPiPAudioDebug;
 @end
 
 @implementation PiPButtonHandler
@@ -381,59 +377,18 @@ static BOOL PiPInstallingButton = NO;
 
 #pragma mark VideoCall fallback (no player / sample-buffer layer at all)
 
-- (void)showPiPDebug:(NSString *)text inWindow:(UIWindow *)window {
-    if (self.debugLabel.superview != window) {
-        [self.debugLabel removeFromSuperview];
-        UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
-        label.textColor = UIColor.greenColor;
-        label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
-        label.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightMedium];
-        label.numberOfLines = 0;
-        label.userInteractionEnabled = NO;
-        [window addSubview:label];
-        [NSLayoutConstraint activateConstraints:@[
-            [label.topAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.topAnchor constant:4],
-            [label.leadingAnchor constraintEqualToAnchor:window.leadingAnchor constant:8],
-            [label.trailingAnchor constraintLessThanOrEqualToAnchor:window.trailingAnchor constant:-8]
-        ]];
-        self.debugLabel = label;
-    }
-    self.debugRoute = text;
-    if (!self.audioDebugTimer) {
-        __weak PiPButtonHandler *weakSelf = self;
-        self.audioDebugTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
-            [weakSelf refreshPiPAudioDebug];
-        }];
-    }
-    [self refreshPiPAudioDebug];
-    [window bringSubviewToFront:self.debugLabel];
-}
-
-- (void)refreshPiPAudioDebug {
-    AVAudioSession *session = AVAudioSession.sharedInstance;
-    NSString *category = session.category;
-    BOOL mixes = (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers) != 0 ||
-                 [category isEqualToString:AVAudioSessionCategoryAmbient];
-    self.debugLabel.text = [NSString stringWithFormat:@"%@\nAudio: %@ / %@ | Mix %@ | input %@",
-        self.debugRoute ?: @"PiP idle", category, session.mode, mixes ? @"ON" : @"OFF",
-        session.currentRoute.inputs.count ? @"routed" : @"none"];
-}
-
 - (UIImage *)validSnapshotInWindow:(UIWindow *)window {
     if (!window || window.hidden || CGRectIsEmpty(window.bounds) ||
         window.windowScene.activationState == UISceneActivationStateBackground ||
         UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return nil;
-    BOOL buttonHidden = self.button.hidden, debugHidden = self.debugLabel.hidden;
+    BOOL buttonHidden = self.button.hidden;
     self.button.hidden = YES;
-    self.debugLabel.hidden = YES;
     __block BOOL drawn = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         drawn = [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
     }];
     self.button.hidden = buttonHidden;
-    self.debugLabel.hidden = debugHidden;
     if (!drawn || !image.CGImage) return nil;
     // Reject an empty/black capture without replacing the last good frame.
     unsigned char pixels[16 * 16 * 4] = {0};
@@ -520,21 +475,19 @@ static BOOL PiPInstallingButton = NO;
     NSUInteger token = ++self.webAttemptToken;
     NSArray<WKWebView *> *webViews = [self webViewsForPiPFromWindow:window];
     UIImage *firstFrame = [self validSnapshotInWindow:window];
-    void (^finish)(NSString *) = ^(NSString *detail) {
+    void (^finish)(void) = ^{
         self.webPending = NO;
-        [self showPiPDebug:detail inWindow:window];
     };
-    void (^fallback)(NSString *) = ^(NSString *detail) {
+    void (^fallback)(void) = ^{
         // Do not change or activate WebRTC's audio session while looking for PiP.
         if (webViews.count == 0) [self activateAudioSessionForPiP];
-        NSString *route;
-        if ([self startPlayerLayerPiPInWindow:window]) route = @"AVPlayerLayer";
-        else if ([self startSampleBufferPiPInWindow:window]) route = @"Sample buffer";
-        else if ([self startVideoCallPiPInWindow:window firstFrame:firstFrame]) route = @"Snapshot fallback";
-        else route = firstFrame ? @"PiP unavailable" : @"Snapshot skipped: no valid first frame";
-        finish([NSString stringWithFormat:@"%@ | %@", route, detail]);
+        if (![self startPlayerLayerPiPInWindow:window] &&
+            ![self startSampleBufferPiPInWindow:window]) {
+            [self startVideoCallPiPInWindow:window firstFrame:firstFrame];
+        }
+        finish();
     };
-    if (!webViews.count) { fallback(@"no WKWebView in app scene"); return; }
+    if (!webViews.count) { fallback(); return; }
     NSString *script =
         @"const mode='picture-in-picture'; let best=null, area=0, index=-1;"
         @"const videos=Array.from(document.querySelectorAll('video'));"
@@ -578,22 +531,20 @@ static BOOL PiPInstallingButton = NO;
         dispatch_group_notify(group, dispatch_get_main_queue(), ^{
             if (!self.webPending || self.webAttemptToken != token) return;
             if (!bestWeb) {
-                if (failed) finish(@"WebKit scan incomplete; snapshot not started");
-                else fallback(@"no visible playing video in WKWebView");
+                if (failed) finish();
+                else fallback();
                 return;
             }
             self.lastPiPWebView = bestWeb;
             [bestWeb callAsyncJavaScript:script arguments:@{@"probe": @NO} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
                 if (!self.webPending || self.webAttemptToken != token) return;
-                NSDictionary *data = [result isKindOfClass:NSDictionary.class] ? result : @{};
-                NSString *status = data[@"status"] ?: @"WebKit evaluation failed";
-                finish([NSString stringWithFormat:@"%@%@%@", status, data[@"info"] ? @" | " : @"", data[@"info"] ?: @""]);
+                finish();
             }];
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (self.webPending && self.webAttemptToken == token) finish(@"WebKit evaluation timed out; snapshot not started");
+            if (self.webPending && self.webAttemptToken == token) finish();
         });
-    } else finish(@"WebKit async PiP unavailable");
+    } else finish();
 }
 
 - (void)buttonTapped:(UIButton *)sender {
