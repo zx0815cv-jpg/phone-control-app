@@ -75,6 +75,7 @@ static BOOL PiPInstallingButton = NO;
 @property (nonatomic, copy) NSString *debugRoute;
 @property (nonatomic, strong) NSTimer *audioDebugTimer;
 @property (nonatomic) BOOL webPending;
+@property (nonatomic, weak) WKWebView *lastPiPWebView;
 @property (nonatomic) NSUInteger webAttemptToken;
 @property (nonatomic, strong) AVPictureInPictureController *pictureInPictureController;
 @property (nonatomic, strong) id pictureInPictureContentSource;
@@ -490,38 +491,50 @@ static BOOL PiPInstallingButton = NO;
     return NO;
 }
 
+- (NSArray<WKWebView *> *)webViewsForPiPFromWindow:(UIWindow *)window {
+    NSMutableOrderedSet<UIWindow *> *windows = [NSMutableOrderedSet orderedSet];
+    if (window) [windows addObject:window];
+    // The PiP button and WebKit content need not be in the same window.
+    // UIKit visibility during resign-active does not describe DOM visibility.
+    for (UIWindow *candidate in [self allWindows]) {
+        if (!window.windowScene || candidate.windowScene == window.windowScene) [windows addObject:candidate];
+    }
+    NSMutableOrderedSet<WKWebView *> *webViews = [NSMutableOrderedSet orderedSet];
+    for (UIWindow *candidate in windows) {
+        NSMutableArray<UIView *> *views = [NSMutableArray array];
+        [self collectViewsFrom:candidate into:views];
+        for (UIView *view in views) {
+            if ([view isKindOfClass:WKWebView.class]) [webViews addObject:(WKWebView *)view];
+        }
+    }
+    if (self.lastPiPWebView && (!self.lastPiPWebView.window ||
+        self.lastPiPWebView.window.windowScene == window.windowScene)) {
+        [webViews addObject:self.lastPiPWebView];
+    }
+    return webViews.array;
+}
+
 - (void)startPreferredPiPInWindow:(UIWindow *)window {
     if (!window || self.webPending || self.pictureInPictureController) return;
-    [self activateAudioSessionForPiP];
     self.webPending = YES;
     NSUInteger token = ++self.webAttemptToken;
-    // Capture before asynchronous WebKit work, while the window can still draw.
+    NSArray<WKWebView *> *webViews = [self webViewsForPiPFromWindow:window];
     UIImage *firstFrame = [self validSnapshotInWindow:window];
-    void (^fallback)(NSString *) = ^(NSString *detail) {
+    void (^finish)(NSString *) = ^(NSString *detail) {
         self.webPending = NO;
+        [self showPiPDebug:detail inWindow:window];
+    };
+    void (^fallback)(NSString *) = ^(NSString *detail) {
+        // Do not change or activate WebRTC's audio session while looking for PiP.
+        if (webViews.count == 0) [self activateAudioSessionForPiP];
         NSString *route;
         if ([self startPlayerLayerPiPInWindow:window]) route = @"AVPlayerLayer";
         else if ([self startSampleBufferPiPInWindow:window]) route = @"Sample buffer";
         else if ([self startVideoCallPiPInWindow:window firstFrame:firstFrame]) route = @"Snapshot fallback";
         else route = firstFrame ? @"PiP unavailable" : @"Snapshot skipped: no valid first frame";
-        [self showPiPDebug:[NSString stringWithFormat:@"%@ | %@", route, detail] inWindow:window];
+        finish([NSString stringWithFormat:@"%@ | %@", route, detail]);
     };
-    NSMutableArray<UIView *> *views = [NSMutableArray array];
-    [self collectViewsFrom:window into:views];
-    WKWebView *web = nil;
-    CGFloat largest = 0;
-    for (UIView *view in views) {
-        if (![view isKindOfClass:WKWebView.class]) continue;
-        BOOL visible = YES;
-        for (UIView *v = view; v; v = v.superview) {
-            if (v.hidden || v.alpha <= 0.01) { visible = NO; break; }
-        }
-        if (!visible) continue;
-        CGRect rect = CGRectIntersection(window.bounds, [view convertRect:view.bounds toView:window]);
-        CGFloat area = CGRectIsEmpty(rect) ? 0 : rect.size.width * rect.size.height;
-        if (area > largest) { largest = area; web = (WKWebView *)view; }
-    }
-    if (!web) { fallback(@"no visible WKWebView"); return; }
+    if (!webViews.count) { fallback(@"no WKWebView in app scene"); return; }
     NSString *script =
         @"const mode='picture-in-picture'; let best=null, area=0, index=-1;"
         @"const videos=Array.from(document.querySelectorAll('video'));"
@@ -536,6 +549,7 @@ static BOOL PiPInstallingButton = NO;
         @"const a=Math.max(0,rr-l)*Math.max(0,b-t); if(a>area){best=v;area=a;index=i;} }"
         @"if(!best) return {status:'no visible playing video'};"
         @"const info='video['+index+']'+(best.id?' #'+best.id.slice(0,48):'')+' '+best.videoWidth+'x'+best.videoHeight+(best.srcObject?' srcObject':' src');"
+        @"if(probe) return {status:'found',info,area};"
         @"if(best.webkitPresentationMode===mode) return {status:'WebKit PiP mode',info};"
         @"if(!best.webkitSetPresentationMode || !best.webkitSupportsPresentationMode || !best.webkitSupportsPresentationMode(mode)) return {status:'WebKit PiP unsupported',info};"
         @"return await new Promise(resolve=>{let timer; const finish=status=>{clearTimeout(timer);best.removeEventListener('webkitpresentationmodechanged',changed);resolve({status,info});};"
@@ -544,20 +558,42 @@ static BOOL PiPInstallingButton = NO;
         @"timer=setTimeout(()=>finish('WebKit PiP not confirmed'),700);"
         @"try{best.webkitSetPresentationMode(mode);changed();}catch(e){finish('WebKit PiP error: '+e.name);} });";
     if (@available(iOS 15.0, *)) {
-        [web callAsyncJavaScript:script arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+        dispatch_group_t group = dispatch_group_create();
+        __block WKWebView *bestWeb = nil;
+        __block CGFloat bestArea = 0;
+        __block NSUInteger failed = 0;
+        for (WKWebView *web in webViews) {
+            dispatch_group_enter(group);
+            [web callAsyncJavaScript:script arguments:@{@"probe": @YES} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+                NSDictionary *data = [result isKindOfClass:NSDictionary.class] ? result : nil;
+                if (error || !data) {
+                    failed++;
+                } else if ([data[@"area"] doubleValue] > bestArea) {
+                    bestArea = [data[@"area"] doubleValue];
+                    bestWeb = web;
+                }
+                dispatch_group_leave(group);
+            }];
+        }
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
             if (!self.webPending || self.webAttemptToken != token) return;
-            NSDictionary *data = [result isKindOfClass:NSDictionary.class] ? result : @{};
-            NSString *status = data[@"status"] ?: @"WebKit evaluation failed";
-            NSString *detail = [NSString stringWithFormat:@"%@%@%@", status, data[@"info"] ? @" | " : @"", data[@"info"] ?: @""];
-            if (!error && [status isEqualToString:@"WebKit PiP mode"]) {
-                self.webPending = NO;
-                [self showPiPDebug:detail inWindow:window];
-            } else fallback(detail);
-        }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (self.webPending && self.webAttemptToken == token) fallback(@"WebKit evaluation timed out");
+            if (!bestWeb) {
+                if (failed) finish(@"WebKit scan incomplete; snapshot not started");
+                else fallback(@"no visible playing video in WKWebView");
+                return;
+            }
+            self.lastPiPWebView = bestWeb;
+            [bestWeb callAsyncJavaScript:script arguments:@{@"probe": @NO} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+                if (!self.webPending || self.webAttemptToken != token) return;
+                NSDictionary *data = [result isKindOfClass:NSDictionary.class] ? result : @{};
+                NSString *status = data[@"status"] ?: @"WebKit evaluation failed";
+                finish([NSString stringWithFormat:@"%@%@%@", status, data[@"info"] ? @" | " : @"", data[@"info"] ?: @""]);
+            }];
         });
-    } else fallback(@"WebKit async PiP unavailable");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (self.webPending && self.webAttemptToken == token) finish(@"WebKit evaluation timed out; snapshot not started");
+        });
+    } else finish(@"WebKit async PiP unavailable");
 }
 
 - (void)buttonTapped:(UIButton *)sender {
