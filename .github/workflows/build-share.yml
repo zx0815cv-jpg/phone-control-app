@@ -2,7 +2,7 @@ name: Build ShareImage dylib
 on: { workflow_dispatch: {}, push: { paths: ['ShareImage.m','.github/workflows/build-share.yml'] } }
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: |
