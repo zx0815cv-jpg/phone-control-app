@@ -5,6 +5,28 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreMedia/CoreMedia.h>
 #import <objc/runtime.h>
+
+// Experimental: leave WebKit defaults alone when this SPI is unavailable.
+static BOOL PiPDisableGPUAudioCapture(WKPreferences *preferences, SEL list, SEL set) {
+    Class cls = WKPreferences.class;
+    if (![cls respondsToSelector:list] || ![preferences respondsToSelector:set]) return NO;
+    NSArray *features = ((NSArray *(*)(id, SEL))[cls methodForSelector:list])(cls, list);
+    SEL key = NSSelectorFromString(@"key");
+    for (id feature in features) {
+        if (![feature respondsToSelector:key]) continue;
+        NSString *name = ((NSString *(*)(id, SEL))[feature methodForSelector:key])(feature, key);
+        if (![name isEqualToString:@"CaptureAudioInGPUProcessEnabled"]) continue;
+        ((void (*)(id, SEL, BOOL, id))[preferences methodForSelector:set])(preferences, set, NO, feature);
+        return YES;
+    }
+    return NO;
+}
+
+static void PiPConfigureAudioCapture(WKPreferences *preferences) {
+    if (PiPDisableGPUAudioCapture(preferences, NSSelectorFromString(@"_internalDebugFeatures"), NSSelectorFromString(@"_setEnabled:forInternalDebugFeature:"))) return;
+    PiPDisableGPUAudioCapture(preferences, NSSelectorFromString(@"_features"), NSSelectorFromString(@"_setEnabled:forFeature:"));
+}
+
 static void PiPInstallLocalStreamObserver(WKWebView *web) {
     WKUserContentController *controller = web.configuration.userContentController;
     static char installed;
@@ -26,6 +48,7 @@ static IMP PiPOriginalWebInitFrame;
 static IMP PiPOriginalWebInitCoder;
 
 static WKWebView *PiPWebInitFrame(id self, SEL cmd, CGRect frame, WKWebViewConfiguration *config) {
+    PiPConfigureAudioCapture(config.preferences);
     WKWebView *web = ((WKWebView *(*)(id, SEL, CGRect, WKWebViewConfiguration *))PiPOriginalWebInitFrame)(self, cmd, frame, config);
     PiPInstallLocalStreamObserver(web);
     return web;
