@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider-ttsfix).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-tts-sendfix-remoteorig).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider-ttsfix';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -290,9 +290,6 @@ struct WebView: UIViewRepresentable {
         try {
           if (constraints && constraints.audio) {
             var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
-            audio.autoGainControl = false;
-            audio.noiseSuppression = false;
-            audio.echoCancellation = false;
             constraints = Object.assign({}, constraints, { audio: audio });
           }
         } catch (e) {}
@@ -383,13 +380,7 @@ struct WebView: UIViewRepresentable {
         localAnalyserSource = localAnalyser ? localAnalyser.__source : null;
         localAnalyserStream = localStream;
       }
-      if (remoteStream && remoteAnalyserStream !== remoteStream) {
-        try { remoteAnalyserSource && remoteAnalyserSource.disconnect(); } catch (e) {}
-        remoteAnalyser = makeAnalyser(remoteStream);
-        remoteAnalyserSource = remoteAnalyser ? remoteAnalyser.__source : null;
-        remoteAnalyserStream = remoteStream;
-        remotePeakPct = 0;
-      }
+      remoteAnalyser = null;
     } catch (e) {}
   }
 
@@ -514,10 +505,10 @@ struct WebView: UIViewRepresentable {
         var src = ctx.createBufferSource(); src.buffer = audio;
         var g = ctx.createGain(); g.gain.value = 4;
         src.connect(g);
-        var talkRoute = '只接本機喇叭，對方聽不到';
+        var talkRoute = '未接上送出音軌，已重建重試';
         if (fx && fx.comp) { g.connect(fx.comp); talkRoute = '已接加工音軌'; }
         else if (fx && fx.dest) { g.connect(fx.dest); talkRoute = '已接加工音軌'; }
-        else g.connect(ctx.destination);
+        else { fxError = '自動講話未送出：加工音軌未建好，不播本機喇叭'; renderFxStatus(); applyVoiceFx(); return; }
         src.start();
         fxError = '自動講話已解碼播放（' + Math.round(audio.duration * 10) / 10 + ' 秒，' + talkRoute + '）';
         renderFxStatus();
