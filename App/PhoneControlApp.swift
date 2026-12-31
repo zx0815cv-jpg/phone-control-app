@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -612,7 +612,6 @@ struct WebView: UIViewRepresentable {
   var lastAutoNextAt = 0;
   function checkAutoNext8() {
     if (!settings.autoNext8) { lastAutoNextAt = 0; return; }
-    if (!remoteVideoReady()) { lastAutoNextAt = now(); return; }
     if (!lastAutoNextAt) { lastAutoNextAt = now(); return; }
     if (now() - lastAutoNextAt >= 8000) {
       lastAutoNextAt = now();
@@ -970,7 +969,7 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('連線逾時 30 秒自動跳', 'autoSkipTimeout', function (on) {
       noRemoteSince = on ? now() : 0;
     }));
-    panel.appendChild(toggleRow('8 秒自動下一位', 'autoNext8', function (on) {
+    panel.appendChild(toggleRow('每 8 秒自己點下一位', 'autoNext8', function (on) {
       lastAutoNextAt = on ? now() : 0;
     }));
     panel.appendChild(toggleRow('關閉對方聲音（我聽不到、對方聽得到我）', 'muteRemote', applyAudioMute));
