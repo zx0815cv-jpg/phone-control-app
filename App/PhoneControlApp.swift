@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-noagc-remoteinit).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-noagc-remotetouchless).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-noagc-remoteinit';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-noagc-remotetouchless';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -674,17 +674,6 @@ struct WebView: UIViewRepresentable {
   // muteMic: partner stops hearing me, I still hear the partner
   //   (local audio tracks disabled, remote playback untouched).
   function applyAudioMute() {
-    var videos = document.querySelectorAll('video');
-    var largest = null, largestArea = -1;
-    videos.forEach(function (v) {
-      var r = v.getBoundingClientRect();
-      var area = Math.max(0, r.width) * Math.max(0, r.height);
-      if (area > largestArea) { largestArea = area; largest = v; }
-      if (remoteStream && v.srcObject === remoteStream) { v.muted = false; v.volume = 1; }
-    });
-    if (largest && !(remoteStream && largest.srcObject === remoteStream) && videos.length > 1) {
-      largest.muted = false; largest.volume = 1; 
-    }
     if (localStream && localStream.getAudioTracks) {
       localStream.getAudioTracks().forEach(function (t) { t.enabled = !settings.muteMic; });
     }
@@ -1026,7 +1015,6 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('每 8 秒自己點下一位', 'autoNext8', function (on) {
       lastAutoNextAt = on ? now() : 0;
     }));
-    panel.appendChild(toggleRow('關閉對方聲音（我聽不到、對方聽得到我）', 'muteRemote', applyAudioMute));
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
     panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
       gesturePrev = null; gestureHits = 0;
@@ -1095,7 +1083,7 @@ struct WebView: UIViewRepresentable {
     }
     var speaking = remote.pct >= 5 ? '講話中' : '安靜';
     els.hudBody.textContent =
-      '對方音量 ' + Math.round(remote.pct) + '% ' + dbText(remote) + ' ' + speaking + '\n' +
+      '對方音量：已停用偵測（不動對方）\n' +
       bar(remote.pct) + ' 峰值 ' + Math.round(remotePeakPct) + '%\n' +
       '我 ' + bar(local.pct) + ' ' + dbText(local) + '\n' +
       'Ping ' + num(net.rtt == null ? null : net.rtt * 1000, ' ms') +
