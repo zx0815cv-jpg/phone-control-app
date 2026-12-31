@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -1031,6 +1031,7 @@ struct WebView: UIViewRepresentable {
     var filled = Math.round(clamp(pct, 0, 100) / 10);
     return '█'.repeat(filled) + '░'.repeat(10 - filled);
   }
+  var remotePeakPct = 0, remotePeakAt = 0;
   function renderHud() {
     if (!els.hudBody || !settings.hud) return;
     refreshAnalysers();
@@ -1041,9 +1042,14 @@ struct WebView: UIViewRepresentable {
       return v == null || !isFinite(v) ? '--' : v.toFixed(digits == null ? 0 : digits) + unit;
     }
     var current = sessionStartedAt ? (now() - sessionStartedAt) / 1000 : 0;
+    if (remote.pct >= remotePeakPct || now() - remotePeakAt > 3000) {
+      remotePeakPct = remote.pct; remotePeakAt = now();
+    }
+    var speaking = remote.pct >= 5 ? '講話中' : '安靜';
     els.hudBody.textContent =
+      '對方音量 ' + Math.round(remote.pct) + '% ' + dbText(remote) + ' ' + speaking + '\n' +
+      bar(remote.pct) + ' 峰值 ' + Math.round(remotePeakPct) + '%\n' +
       '我 ' + bar(local.pct) + ' ' + dbText(local) + '\n' +
-      '對方 ' + bar(remote.pct) + ' ' + dbText(remote) + '\n' +
       'Ping ' + num(net.rtt == null ? null : net.rtt * 1000, ' ms') +
       '　Jitter ' + num(net.jitter == null ? null : net.jitter * 1000, ' ms') + '\n' +
       '遺失 ' + (net.lost == null ? '--' : net.lost) +
@@ -1090,7 +1096,7 @@ struct WebView: UIViewRepresentable {
     }
   }, 500);
   setInterval(checkGesture, 250);
-  setInterval(renderHud, 300);
+  setInterval(renderHud, 100);
   setInterval(updateNetStats, 1000);
 })();
 """#
