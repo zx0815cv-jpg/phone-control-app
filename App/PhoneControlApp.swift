@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -460,7 +460,7 @@ struct WebView: UIViewRepresentable {
       shaper.curve = curve;
       shaper.oversample = 'none';
       var pre = ctx.createGain();
-      pre.gain.value = settings.soundcard ? 10 : 1;
+      pre.gain.value = settings.soundcard ? 30 : 1;
       gate.connect(pre); pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
@@ -901,7 +901,7 @@ struct WebView: UIViewRepresentable {
       settings.soundcard = !settings.soundcard;
       if (settings.soundcard) {
         settings.prevVoiceFx = settings.voiceFx; settings.prevVoiceGain = settings.voiceGain;
-        settings.voiceFx = true; settings.voiceGain = 50;
+        settings.voiceFx = true; settings.voiceGain = 100;
       } else {
         settings.voiceFx = !!settings.prevVoiceFx;
         settings.voiceGain = Number(settings.prevVoiceGain) || 1;
@@ -1055,7 +1055,7 @@ struct WebView: UIViewRepresentable {
     if (els.gainSlider) els.gainSlider.value = clamp(Number(settings.voiceGain) || 1, 1, 100);
     if (els.soundcardBtn) {
       els.soundcardBtn.textContent = settings.soundcard
-        ? '聲卡超大聲：開（增益50倍，點我關閉）'
+        ? '聲卡超大聲：開（增益100倍，點我關閉）'
         : '聲卡超大聲：關（點我開啟）';
       els.soundcardBtn.style.background = settings.soundcard ? '#d32f2f' : '#333';
       els.soundcardBtn.style.color = '#fff';
