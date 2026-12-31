@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -850,8 +850,11 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(header);
 
     panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
-    panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
-    panel.appendChild(toggleRow('聲卡超大聲（一鍵佔滿爆音）', 'soundcard', function () {
+    panel.appendChild(toggleRow('Voice FX（聲音加工總開關）', 'voiceFx', function () { if (!settings.voiceFx) settings.soundcard = false; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }));
+    var soundcardBtn = el('button', '', 'display:block;width:100%;padding:14px;margin:8px 0;border-radius:12px;font-size:18px;font-weight:700;');
+    els.soundcardBtn = soundcardBtn;
+    soundcardBtn.addEventListener('click', function () {
+      settings.soundcard = !settings.soundcard;
       if (settings.soundcard) {
         settings.prevVoiceFx = settings.voiceFx; settings.prevVoiceGain = settings.voiceGain;
         settings.voiceFx = true; settings.voiceGain = 50;
@@ -861,7 +864,8 @@ struct WebView: UIViewRepresentable {
       }
       saveSettings(); syncUi();
       applyVoiceFx().catch(function () {});
-    }));
+    });
+    panel.appendChild(soundcardBtn);
 
     var gainRow = el('div', null, rowStyle);
     gainRow.appendChild(el('span', '爆音增益（1=原音，最高100倍佔滿爆音）'));
@@ -873,6 +877,7 @@ struct WebView: UIViewRepresentable {
       if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
       else if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }
     });
+    els.gainSlider = gain;
     gainRow.appendChild(gain);
     panel.appendChild(gainRow);
 
@@ -1003,6 +1008,14 @@ struct WebView: UIViewRepresentable {
       var input = els['toggle_' + key];
       if (input) input.checked = !!settings[key];
     });
+    if (els.gainSlider) els.gainSlider.value = clamp(Number(settings.voiceGain) || 1, 1, 100);
+    if (els.soundcardBtn) {
+      els.soundcardBtn.textContent = settings.soundcard
+        ? '聲卡超大聲：開（增益50倍，點我關閉）'
+        : '聲卡超大聲：關（點我開啟）';
+      els.soundcardBtn.style.background = settings.soundcard ? '#d32f2f' : '#333';
+      els.soundcardBtn.style.color = '#fff';
+    }
   }
   function renderFxStatus() {
     if (els.fxStatus) els.fxStatus.textContent = fxError || '';
