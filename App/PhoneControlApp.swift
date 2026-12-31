@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -770,7 +770,7 @@ struct WebView: UIViewRepresentable {
     if (!isOme || !isTop || !document.body || fab) return;
 
     hud = el('div', null,
-      'position:fixed;left:6px;top:6px;z-index:2147483000;background:rgba(0,0,0,.42);color:#fff;' +
+      'position:fixed;left:6px;bottom:66px;z-index:2147483000;background:rgba(0,0,0,.42);color:#fff;' +
       'font:10px/1.35 -apple-system,sans-serif;padding:4px 6px;border-radius:7px;max-width:46vw;');
     hud.id = 'ome-af-hud';
     hud.title = '點一下隱藏';
