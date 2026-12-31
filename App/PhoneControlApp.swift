@@ -499,11 +499,12 @@ struct WebView: UIViewRepresentable {
         var src = ctx.createBufferSource(); src.buffer = audio;
         var g = ctx.createGain(); g.gain.value = 4;
         src.connect(g);
-        if (fx && fx.comp) g.connect(fx.comp);
-        else if (fx && fx.dest) g.connect(fx.dest);
+        var talkRoute = '只接本機喇叭，對方聽不到';
+        if (fx && fx.comp) { g.connect(fx.comp); talkRoute = '已接加工音軌'; }
+        else if (fx && fx.dest) { g.connect(fx.dest); talkRoute = '已接加工音軌'; }
         else g.connect(ctx.destination);
         src.start();
-        fxError = '自動講話已送出（' + Math.round(audio.duration * 10) / 10 + ' 秒）';
+        fxError = '自動講話已解碼播放（' + Math.round(audio.duration * 10) / 10 + ' 秒，' + talkRoute + '）';
         renderFxStatus();
       }).catch(function (e) { fxError = '自動講話解碼失敗：' + e.message; renderFxStatus(); });
     } catch (e) {}
