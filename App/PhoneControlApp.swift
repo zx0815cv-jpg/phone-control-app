@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl-proagc).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl-proagc';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -479,7 +479,7 @@ struct WebView: UIViewRepresentable {
         try {
           var lv = levelOf(gateAnalyser);
           gate.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
-          if (settings.soundcard && lv.db != null && lv.db > -60) {
+          if (settings.soundcard && lv.db != null && lv.db > -55) {
             var needDb = -6 - lv.db;
             var needGain = Math.pow(10, needDb / 20);
             pre.gain.setTargetAtTime(clamp(needGain, 1, 2000), ctx.currentTime, 0.15);
