@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import AVFoundation
 
 @main
 struct PhoneControlApp: App {
@@ -105,6 +106,7 @@ struct WebView: UIViewRepresentable {
             forMainFrameOnly: false
         )
         config.userContentController.addUserScript(allFeaturesScript)
+        config.userContentController.add(context.coordinator, name: "omeSpeak")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -122,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-gain).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-gain';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -143,6 +145,7 @@ struct WebView: UIViewRepresentable {
     soundcard: false,
     autoTalk: false,
     talkText: '你好',
+    talkInterval: 8,
     voicePreset: 'Natural',
     voiceGain: 1,
     gate: 0.015,
@@ -439,33 +442,34 @@ struct WebView: UIViewRepresentable {
   }
 
 
+  window.__omePlayTts = function (b64) {
+    try {
+      var ctx = ensureAudioCtx();
+      if (ctx.state === 'suspended') ctx.resume();
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      ctx.decodeAudioData(bytes.buffer).then(function (audio) {
+        var src = ctx.createBufferSource(); src.buffer = audio;
+        var g = ctx.createGain(); g.gain.value = 1.5;
+        src.connect(g);
+        if (fx && fx.comp) g.connect(fx.comp);
+        else if (fx && fx.dest) g.connect(fx.dest);
+        src.start();
+      }).catch(function () {});
+    } catch (e) {}
+  };
+
   function speakToPartner(text) {
     text = String(text || '').trim();
     if (!text) return Promise.resolve(false);
     if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); }
     return applyVoiceFx().then(function () {
-      var ctx = ensureAudioCtx();
-      if (ctx.state === 'suspended') ctx.resume();
-      var url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=zh-TW&q=' + encodeURIComponent(text.slice(0, 180));
-      return fetch(url).then(function (r) {
-        if (!r.ok) throw new Error('tts http ' + r.status);
-        return r.arrayBuffer();
-      }).then(function (buf) {
-        return ctx.decodeAudioData(buf);
-      }).then(function (audio) {
-        var src = ctx.createBufferSource(); src.buffer = audio;
-        var g = ctx.createGain(); g.gain.value = 1.5;
-        src.connect(g);
-        if (fx && fx.comp) g.connect(fx.comp); else if (fx && fx.dest) g.connect(fx.dest);
-        src.start();
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeSpeak) {
+        window.webkit.messageHandlers.omeSpeak.postMessage(text.slice(0, 300));
         return true;
-      });
-    }).catch(function () {
-      try {
-        var u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW';
-        speechSynthesis.speak(u);
-        return true;
-      } catch (e) { return false; }
+      }
+      return false;
     });
   }
 
@@ -940,7 +944,18 @@ struct WebView: UIViewRepresentable {
     talkBtn.addEventListener('click', function () { speakToPartner(talkInput.value); });
     talkRow.appendChild(talkInput); talkRow.appendChild(talkBtn);
     panel.appendChild(talkRow);
-    panel.appendChild(toggleRow('自動重複講（每 8 秒）', 'autoTalk', function () {
+    var talkIntervalRow = el('div', null, rowStyle);
+    talkIntervalRow.appendChild(el('span', '重複間隔（秒）'));
+    var talkInterval = document.createElement('input');
+    talkInterval.type = 'number'; talkInterval.min = '1'; talkInterval.max = '600';
+    talkInterval.value = settings.talkInterval || 8;
+    talkInterval.style.cssText = 'width:80px;padding:8px;border-radius:8px;';
+    talkInterval.addEventListener('input', function () {
+      settings.talkInterval = Math.max(1, Number(talkInterval.value) || 8); saveSettings();
+    });
+    talkIntervalRow.appendChild(talkInterval);
+    panel.appendChild(talkIntervalRow);
+    panel.appendChild(toggleRow('一直重複講', 'autoTalk', function () {
       if (settings.autoTalk) speakToPartner(settings.talkText);
     }));
 
@@ -1051,22 +1066,72 @@ struct WebView: UIViewRepresentable {
     renderStats();
   }, 2000);
   setInterval(checkAutoNext8, 500);
+  var lastTalkAt = 0;
   setInterval(function () {
-    if (settings.autoTalk && settings.talkText) speakToPartner(settings.talkText);
-  }, 8000);
+    if (!settings.autoTalk || !settings.talkText) return;
+    var intervalMs = Math.max(1, Number(settings.talkInterval) || 8) * 1000;
+    if (now() - lastTalkAt >= intervalMs) {
+      lastTalkAt = now();
+      speakToPartner(settings.talkText);
+    }
+  }, 500);
   setInterval(checkGesture, 250);
   setInterval(renderHud, 300);
   setInterval(updateNetStats, 1000);
 })();
 """#
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        private let synthesizer = AVSpeechSynthesizer()
         private let store: WebViewStore
         private var popupWebView: WKWebView?
         private weak var popupViewController: UIViewController?
 
         init(store: WebViewStore) {
             self.store = store
+        }
+
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "omeSpeak", let text = message.body as? String, !text.isEmpty else { return }
+            let utterance = AVSpeechUtterance(string: text)
+            utterance.voice = AVSpeechSynthesisVoice(language: "zh-TW")
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+            var samples: [Int16] = []
+            var sampleRate: Double = 22050
+            synthesizer.write(utterance) { [weak self] buffer in
+                guard let self = self, let pcm = buffer as? AVAudioPCMBuffer else { return }
+                if pcm.frameLength == 0 {
+                    let wav = Self.wavData(samples: samples, sampleRate: sampleRate)
+                    let b64 = wav.base64EncodedString()
+                    DispatchQueue.main.async {
+                        self.store.webView?.evaluateJavaScript("window.__omePlayTts && window.__omePlayTts('\(b64)')", completionHandler: nil)
+                    }
+                    return
+                }
+                sampleRate = pcm.format.sampleRate
+                if let channel = pcm.floatChannelData?[0] {
+                    for i in 0..<Int(pcm.frameLength) {
+                        let v = max(-1.0, min(1.0, channel[i]))
+                        samples.append(Int16(v * 32767))
+                    }
+                }
+            }
+        }
+
+        private static func wavData(samples: [Int16], sampleRate: Double) -> Data {
+            var data = Data()
+            let byteRate = UInt32(sampleRate) * 2
+            let dataSize = UInt32(samples.count * 2)
+            func appendString(_ str: String) { data.append(str.data(using: .ascii)!) }
+            func appendU32(_ v: UInt32) { var x = v.littleEndian; data.append(Data(bytes: &x, count: 4)) }
+            func appendU16(_ v: UInt16) { var x = v.littleEndian; data.append(Data(bytes: &x, count: 2)) }
+            appendString("RIFF"); appendU32(36 + dataSize); appendString("WAVE")
+            appendString("fmt "); appendU32(16); appendU16(1); appendU16(1)
+            appendU32(UInt32(sampleRate)); appendU32(byteRate); appendU16(2); appendU16(16)
+            appendString("data"); appendU32(dataSize)
+            for sample in samples { var x = sample.littleEndian; data.append(Data(bytes: &x, count: 2)) }
+            return data
         }
 
         func webView(
