@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-gain).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-gain';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -141,6 +141,8 @@ struct WebView: UIViewRepresentable {
     hud: true,
     voiceFx: false,
     soundcard: false,
+    autoTalk: false,
+    talkText: '你好',
     voicePreset: 'Natural',
     voiceGain: 1,
     gate: 0.015,
@@ -423,7 +425,7 @@ struct WebView: UIViewRepresentable {
       fx = {
         originalTrack: originalTrack, processedTrack: processedTrack,
         source: source, gate: gate,
-        comp: comp, gain: gain, shaper: shaper, gateTimer: gateTimer
+        comp: comp, gain: gain, shaper: shaper, dest: dest, gateTimer: gateTimer
       };
       return replaceAudioTrack(processedTrack).then(function () {
         renderFxStatus();
@@ -434,6 +436,37 @@ struct WebView: UIViewRepresentable {
     } catch (err) {
       return rollbackVoiceFx(originalTrack, err);
     }
+  }
+
+
+  function speakToPartner(text) {
+    text = String(text || '').trim();
+    if (!text) return Promise.resolve(false);
+    if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); }
+    return applyVoiceFx().then(function () {
+      var ctx = ensureAudioCtx();
+      if (ctx.state === 'suspended') ctx.resume();
+      var url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=zh-TW&q=' + encodeURIComponent(text.slice(0, 180));
+      return fetch(url).then(function (r) {
+        if (!r.ok) throw new Error('tts http ' + r.status);
+        return r.arrayBuffer();
+      }).then(function (buf) {
+        return ctx.decodeAudioData(buf);
+      }).then(function (audio) {
+        var src = ctx.createBufferSource(); src.buffer = audio;
+        var g = ctx.createGain(); g.gain.value = 1.5;
+        src.connect(g);
+        if (fx && fx.comp) g.connect(fx.comp); else if (fx && fx.dest) g.connect(fx.dest);
+        src.start();
+        return true;
+      });
+    }).catch(function () {
+      try {
+        var u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW';
+        speechSynthesis.speak(u);
+        return true;
+      } catch (e) { return false; }
+    });
   }
 
   function rollbackVoiceFx(originalTrack, err) {
@@ -897,6 +930,20 @@ struct WebView: UIViewRepresentable {
       phraseBox.appendChild(b);
     });
     panel.appendChild(phraseBox);
+    panel.appendChild(el('h3', '自動講話（語音給對方聽，不是訊息）', 'margin:12px 0 6px;font-size:15px;'));
+    var talkRow = el('div', null, rowStyle);
+    var talkInput = document.createElement('input');
+    talkInput.type = 'text'; talkInput.value = settings.talkText || '你好';
+    talkInput.style.cssText = 'flex:1;min-width:0;padding:8px;border-radius:8px;';
+    talkInput.addEventListener('input', function () { settings.talkText = talkInput.value; saveSettings(); });
+    var talkBtn = el('button', '講給對方聽', btnStyle);
+    talkBtn.addEventListener('click', function () { speakToPartner(talkInput.value); });
+    talkRow.appendChild(talkInput); talkRow.appendChild(talkBtn);
+    panel.appendChild(talkRow);
+    panel.appendChild(toggleRow('自動重複講（每 8 秒）', 'autoTalk', function () {
+      if (settings.autoTalk) speakToPartner(settings.talkText);
+    }));
+
 
     panel.appendChild(el('h3', '畫面與連線', 'margin:12px 0 6px;font-size:15px;'));
     panel.appendChild(toggleRow('Dark mode（不反轉視訊）', 'dark', applyVisual));
@@ -1004,6 +1051,9 @@ struct WebView: UIViewRepresentable {
     renderStats();
   }, 2000);
   setInterval(checkAutoNext8, 500);
+  setInterval(function () {
+    if (settings.autoTalk && settings.talkText) speakToPartner(settings.talkText);
+  }, 8000);
   setInterval(checkGesture, 250);
   setInterval(renderHud, 300);
   setInterval(updateNetStats, 1000);
