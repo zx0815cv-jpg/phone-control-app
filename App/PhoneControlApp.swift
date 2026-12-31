@@ -52,10 +52,20 @@ final class WebViewStore: ObservableObject {
             var r = el.getBoundingClientRect ? el.getBoundingClientRect() : {width: 1, height: 1};
             if (re.test(label) && r.width > 0 && r.height > 0 && !el.disabled) {
               el.click();
-              return true;
+              return 'clicked';
             }
           }
-          return false;
+          var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2, y = window.innerHeight * 0.5;
+          var target = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
+          function touch(type, x) {
+            var t = new Touch({identifier: 1, target: target, clientX: x, clientY: y, pageX: x, pageY: y});
+            target.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]}));
+          }
+          touch('touchstart', x1);
+          touch('touchmove', (x1 + x2) / 2);
+          touch('touchmove', x2);
+          touch('touchend', x2);
+          return 'swiped';
         })();
         """
         webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -111,14 +121,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231';
+  var VERSION = 'all-features-20261231-next8';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -137,6 +147,7 @@ struct WebView: UIViewRepresentable {
     unmirror: false,
     uncrop: false,
     autoSkipTimeout: false,
+    autoNext8: false,
     panelOpen: false,
     targetLang: 'ja'
   };
@@ -513,6 +524,51 @@ struct WebView: UIViewRepresentable {
     return null;
   }
 
+  // Next person: click the page's next/skip button when one exists, otherwise
+  // fall back to the left-swipe touch sequence from the earlier working
+  // build23 wrapper (ome.tv mobile switches partner on swipe).
+  function swipeNext() {
+    var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2;
+    var y = window.innerHeight * 0.5;
+    var target = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
+    function touch(type, x) {
+      var t = new Touch({ identifier: 1, target: target, clientX: x, clientY: y, pageX: x, pageY: y });
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === 'touchend' ? [] : [t],
+        targetTouches: type === 'touchend' ? [] : [t],
+        changedTouches: [t]
+      }));
+    }
+    try {
+      touch('touchstart', x1);
+      touch('touchmove', (x1 + x2) / 2);
+      touch('touchmove', x2);
+      touch('touchend', x2);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function goNext() {
+    var btn = findNextButton();
+    if (btn) {
+      try { btn.click(); return 'clicked'; } catch (e) {}
+    }
+    return swipeNext() ? 'swiped' : 'failed';
+  }
+  window.__omeAfNext = goNext;
+
+  var lastAutoNextAt = 0;
+  function checkAutoNext8() {
+    if (!settings.autoNext8) { lastAutoNextAt = 0; return; }
+    if (!remoteVideoReady()) { lastAutoNextAt = now(); return; }
+    if (!lastAutoNextAt) { lastAutoNextAt = now(); return; }
+    if (now() - lastAutoNextAt >= 8000) {
+      lastAutoNextAt = now();
+      goNext();
+    }
+  }
+
   function remoteVideoReady() {
     if (remoteReadyAt) return true;
     if (remoteStream && remoteStream.getVideoTracks) {
@@ -533,12 +589,9 @@ struct WebView: UIViewRepresentable {
     if (remoteVideoReady()) { noRemoteSince = 0; return; }
     if (!noRemoteSince) noRemoteSince = now();
     if (now() - noRemoteSince >= 30000 && now() - lastSkipAt >= 35000) {
-      var btn = findNextButton();
-      if (btn) {
-        lastSkipAt = now();
-        noRemoteSince = now();
-        try { btn.click(); } catch (e) {}
-      }
+      lastSkipAt = now();
+      noRemoteSince = now();
+      goNext();
     }
   }
 
@@ -759,6 +812,9 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('連線逾時 30 秒自動跳', 'autoSkipTimeout', function (on) {
       noRemoteSince = on ? now() : 0;
     }));
+    panel.appendChild(toggleRow('8 秒自動下一位', 'autoNext8', function (on) {
+      lastAutoNextAt = on ? now() : 0;
+    }));
 
     panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
     els.statsBody = el('div');
@@ -834,6 +890,7 @@ struct WebView: UIViewRepresentable {
     checkAutoSkip();
     renderStats();
   }, 2000);
+  setInterval(checkAutoNext8, 500);
   setInterval(renderHud, 300);
   setInterval(updateNetStats, 1000);
 })();
