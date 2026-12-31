@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -332,9 +332,40 @@ struct WebView: UIViewRepresentable {
     return an;
   }
 
+  function findRemoteStream() {
+    try {
+      var found = null;
+      pcs.forEach(function (pc) {
+        if (found) return;
+        pc.getReceivers().forEach(function (r) {
+          if (!found && r.track && r.track.kind === 'audio' && r.track.readyState === 'live') {
+            found = new MediaStream([r.track]);
+          }
+        });
+      });
+      if (found) return found;
+      var videos = document.querySelectorAll('video');
+      var best = null, bestArea = -1;
+      videos.forEach(function (v) {
+        if (v.srcObject && v.srcObject !== localStream && v.srcObject.getAudioTracks && v.srcObject.getAudioTracks().length) {
+          var r = v.getBoundingClientRect();
+          var area = Math.max(0, r.width) * Math.max(0, r.height);
+          if (area > bestArea) { bestArea = area; best = v.srcObject; }
+        }
+      });
+      return best;
+    } catch (e) { return null; }
+  }
+
   function refreshAnalysers() {
     if (!settings.hud && !settings.voiceFx) return;
     try {
+      var discovered = findRemoteStream();
+      if (discovered && (!remoteStream || remoteStream.getAudioTracks().length === 0 ||
+          (discovered.getAudioTracks()[0] && remoteStream.getAudioTracks()[0] &&
+           discovered.getAudioTracks()[0].id !== remoteStream.getAudioTracks()[0].id))) {
+        remoteStream = discovered;
+      }
       if (localStream && localAnalyserStream !== localStream) {
         try { localAnalyserSource && localAnalyserSource.disconnect(); } catch (e) {}
         localAnalyser = makeAnalyser(localStream);
@@ -415,10 +446,6 @@ struct WebView: UIViewRepresentable {
       gateAnalyser.fftSize = 512;
       var gate = ctx.createGain();
       gate.gain.value = 1;
-      var comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = settings.soundcard ? -50 : -24; comp.knee.value = 6;
-      comp.ratio.value = settings.soundcard ? 20 : 4;
-      comp.attack.value = 0.01; comp.release.value = 0.25;
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
       source.connect(gate);
@@ -433,14 +460,14 @@ struct WebView: UIViewRepresentable {
       shaper.curve = curve;
       shaper.oversample = 'none';
       var pre = ctx.createGain();
-      pre.gain.value = settings.soundcard ? 10 : 3;
+      pre.gain.value = settings.soundcard ? 10 : 1;
       gate.connect(pre); pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
       var gateTimer = setInterval(function () {
         try {
           var lv = levelOf(gateAnalyser);
-          var target = settings.soundcard ? 1 : ((lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4);
+          var target = 1;
           gate.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
         } catch (e) {}
       }, 60);
@@ -1053,7 +1080,7 @@ struct WebView: UIViewRepresentable {
     refreshAnalysers();
     var local = levelOf(localAnalyser);
     var remote = levelOf(remoteAnalyser);
-    function dbText(v) { return v.db == null ? '-- dB' : v.db.toFixed(0) + ' dB'; }
+    function dbText(v) { return v.db == null ? '未偵測到聲音' : v.db.toFixed(0) + ' dB'; }
     function num(v, unit, digits) {
       return v == null || !isFinite(v) ? '--' : v.toFixed(digits == null ? 0 : digits) + unit;
     }
