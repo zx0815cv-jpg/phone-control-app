@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -826,6 +826,7 @@ struct WebView: UIViewRepresentable {
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
+      else if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }
     });
     gainRow.appendChild(gain);
     panel.appendChild(gainRow);
@@ -979,6 +980,19 @@ struct WebView: UIViewRepresentable {
     if (isOme && isTop && !fab) boot();
     applyVisual();
     applyAudioMute();
+    if (settings.voiceFx && localStream && localStream.getAudioTracks().length) {
+      var needFx = !fx;
+      if (fx) {
+        pcs.forEach(function (pc) {
+          try {
+            pc.getSenders().forEach(function (sender) {
+              if (sender.track && sender.track.kind === 'audio' && sender.track !== fx.processedTrack) needFx = true;
+            });
+          } catch (e) {}
+        });
+      }
+      if (needFx) applyVoiceFx().catch(function () {});
+    }
     checkAutoSkip();
     renderStats();
   }, 2000);
