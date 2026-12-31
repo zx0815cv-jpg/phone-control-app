@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-realvoice).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-realvoice';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -350,18 +350,10 @@ struct WebView: UIViewRepresentable {
   var fx = null;
   var fxError = '';
 
-  function presetParams(name) {
-    if (name === 'Deep') return { low: 7, mid: -2, high: -5, midFreq: 400 };
-    if (name === 'Radio') return { low: -9, mid: 6, high: 2, midFreq: 1400 };
-    if (name === 'Clear') return { low: -3, mid: 3, high: 6, midFreq: 3000 };
-    if (name === 'Natural') return { low: 0, mid: 0, high: 0, midFreq: 1000 };
-    return { low: 0, mid: 0, high: 0, midFreq: 1000 };
-  }
-
   function teardownFxGraph() {
     if (!fx) return;
     try { fx.gateTimer && clearInterval(fx.gateTimer); } catch (e) {}
-    ['source', 'gate', 'low', 'mid', 'high', 'comp', 'gain'].forEach(function (k) {
+    ['source', 'gate', 'comp', 'gain'].forEach(function (k) {
       try { fx[k] && fx[k].disconnect(); } catch (e) {}
     });
     try { fx.processedTrack && fx.processedTrack.stop(); } catch (e) {}
@@ -400,34 +392,26 @@ struct WebView: UIViewRepresentable {
       gateAnalyser.fftSize = 512;
       var gate = ctx.createGain();
       gate.gain.value = 1;
-      var p = presetParams(settings.voicePreset);
-      var low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 200; low.gain.value = p.low;
-      var mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = p.midFreq; mid.Q.value = 0.9; mid.gain.value = p.mid;
-      var high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 5000; high.gain.value = p.high;
       var comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = settings.voicePreset === 'Natural' ? -12 : -24;
-      comp.knee.value = 24;
-      comp.ratio.value = settings.voicePreset === 'Natural' ? 2 : 2.5;
+      comp.threshold.value = -12; comp.knee.value = 24; comp.ratio.value = 2;
       comp.attack.value = 0.01; comp.release.value = 0.25;
       var gain = ctx.createGain(); gain.gain.value = clamp(Number(settings.voiceGain) || 1, 0, 2);
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
       source.connect(gate);
-      gate.connect(low); low.connect(mid); mid.connect(high);
-      high.connect(comp); comp.connect(gain); gain.connect(dest);
+      gate.connect(comp); comp.connect(gain); gain.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
       var gateTimer = setInterval(function () {
         try {
           var lv = levelOf(gateAnalyser);
-          var target = settings.voicePreset === 'Natural' ? 1 :
-            ((lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4);
+          var target = (lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4;
           gate.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
         } catch (e) {}
       }, 60);
       fx = {
         originalTrack: originalTrack, processedTrack: processedTrack,
-        source: source, gate: gate, low: low, mid: mid, high: high,
+        source: source, gate: gate,
         comp: comp, gain: gain, gateTimer: gateTimer
       };
       return replaceAudioTrack(processedTrack).then(function () {
@@ -818,20 +802,6 @@ struct WebView: UIViewRepresentable {
 
     panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
     panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
-
-    var presetRow = el('div', null, rowStyle);
-    presetRow.appendChild(el('span', 'Voice FX 預設'));
-    var preset = document.createElement('select');
-    ['Natural', 'Flat', 'Deep', 'Radio', 'Clear'].forEach(function (name) {
-      var o = el('option', name); o.value = name; preset.appendChild(o);
-    });
-    preset.value = settings.voicePreset;
-    preset.addEventListener('change', function () {
-      settings.voicePreset = preset.value; saveSettings();
-      if (settings.voiceFx) applyVoiceFx().catch(function () {});
-    });
-    presetRow.appendChild(preset);
-    panel.appendChild(presetRow);
 
     var gainRow = el('div', null, rowStyle);
     gainRow.appendChild(el('span', '輸出增益'));
