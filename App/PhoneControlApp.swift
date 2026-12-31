@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -393,13 +393,13 @@ struct WebView: UIViewRepresentable {
       var gate = ctx.createGain();
       gate.gain.value = 1;
       var comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -12; comp.knee.value = 24; comp.ratio.value = 2;
+      comp.threshold.value = -24; comp.knee.value = 12; comp.ratio.value = 4;
       comp.attack.value = 0.01; comp.release.value = 0.25;
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
       source.connect(gate);
       var gain = ctx.createGain();
-      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 6);
+      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 20);
       var shaper = ctx.createWaveShaper();
       var curve = new Float32Array(1024);
       for (var ci = 0; ci < 1024; ci++) {
@@ -812,10 +812,10 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
 
     var gainRow = el('div', null, rowStyle);
-    gainRow.appendChild(el('span', '爆音增益（1=原音，拉高爆音）'));
+    gainRow.appendChild(el('span', '爆音增益（1=原音，最高20倍佔滿爆音）'));
     var gain = document.createElement('input');
-    gain.type = 'range'; gain.min = '1'; gain.max = '6'; gain.step = '0.1';
-    gain.value = clamp(Number(settings.voiceGain) || 1, 1, 6);
+    gain.type = 'range'; gain.min = '1'; gain.max = '20'; gain.step = '0.1';
+    gain.value = clamp(Number(settings.voiceGain) || 1, 1, 20);
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
