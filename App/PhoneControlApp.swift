@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -151,6 +151,7 @@ struct WebView: UIViewRepresentable {
     autoNext8: false,
     muteRemote: false,
     muteMic: false,
+    gestureNext: false,
     panelOpen: false,
     targetLang: 'ja'
   };
@@ -599,6 +600,61 @@ struct WebView: UIViewRepresentable {
     }
   }
 
+  // Gesture next: wave detection on the local camera preview via frame
+  // differencing. A deliberate wave in front of the camera produces large
+  // motion across two consecutive samples; then goNext() with cooldown.
+  var gestureCanvas = null, gesturePrev = null, gestureHits = 0, lastGestureAt = 0;
+  function localVideoEl() {
+    var videos = document.querySelectorAll('video');
+    var smallest = null, smallestArea = Infinity;
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i];
+      if (localStream && v.srcObject === localStream) return v;
+      var r = v.getBoundingClientRect();
+      var area = Math.max(0, r.width) * Math.max(0, r.height);
+      if (area > 0 && area < smallestArea) { smallestArea = area; smallest = v; }
+    }
+    return videos.length > 1 ? smallest : null;
+  }
+  function checkGesture() {
+    if (!settings.gestureNext) { gesturePrev = null; gestureHits = 0; return; }
+    if (now() - lastGestureAt < 3000) return;
+    var v = localVideoEl();
+    if (!v || v.readyState < 2 || !v.videoWidth) return;
+    if (!gestureCanvas) {
+      gestureCanvas = document.createElement('canvas');
+      gestureCanvas.width = 64; gestureCanvas.height = 48;
+    }
+    var ctx = gestureCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    try {
+      ctx.drawImage(v, 0, 0, 64, 48);
+      var data = ctx.getImageData(0, 0, 64, 48).data;
+      if (gesturePrev) {
+        var changed = 0, total = 64 * 48;
+        for (var i = 0; i < data.length; i += 4) {
+          var diff = Math.abs(data[i] - gesturePrev[i]) +
+                     Math.abs(data[i + 1] - gesturePrev[i + 1]) +
+                     Math.abs(data[i + 2] - gesturePrev[i + 2]);
+          if (diff > 90) changed++;
+        }
+        if (changed / total > 0.16) {
+          gestureHits++;
+          if (gestureHits >= 2) {
+            gestureHits = 0;
+            lastGestureAt = now();
+            gesturePrev = null;
+            goNext();
+            return;
+          }
+        } else {
+          gestureHits = 0;
+        }
+      }
+      gesturePrev = new Uint8ClampedArray(data);
+    } catch (e) {}
+  }
+
   function remoteVideoReady() {
     if (remoteReadyAt) return true;
     if (remoteStream && remoteStream.getVideoTracks) {
@@ -853,6 +909,9 @@ struct WebView: UIViewRepresentable {
     }));
     panel.appendChild(toggleRow('關閉對方聲音（我聽不到、對方聽得到我）', 'muteRemote', applyAudioMute));
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
+    panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
+      gesturePrev = null; gestureHits = 0;
+    }));
 
     panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
     els.statsBody = el('div');
@@ -930,6 +989,7 @@ struct WebView: UIViewRepresentable {
     renderStats();
   }, 2000);
   setInterval(checkAutoNext8, 500);
+  setInterval(checkGesture, 250);
   setInterval(renderHud, 300);
   setInterval(updateNetStats, 1000);
 })();
