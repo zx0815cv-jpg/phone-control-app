@@ -62,9 +62,10 @@ final class WebViewStore: ObservableObject {
             target.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]}));
           }
           touch('touchstart', x1);
-          touch('touchmove', (x1 + x2) / 2);
-          touch('touchmove', x2);
-          touch('touchend', x2);
+          [0.65, 0.45, 0.3, 0.2].forEach(function (ratio, i) {
+            setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 16 * (i + 1));
+          });
+          setTimeout(function () { touch('touchend', x2); }, 80);
           return 'swiped';
         })();
         """
@@ -121,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -543,10 +544,15 @@ struct WebView: UIViewRepresentable {
       }));
     }
     try {
+      // Fastest reliable swipe: 4 move steps, one per display frame
+      // (~16ms apart, ~64ms total). A same-tick instant swipe can be
+      // ignored by swipe recognizers that need real elapsed time.
       touch('touchstart', x1);
-      touch('touchmove', (x1 + x2) / 2);
-      touch('touchmove', x2);
-      touch('touchend', x2);
+      var steps = [0.65, 0.45, 0.3, 0.2];
+      steps.forEach(function (ratio, i) {
+        setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 16 * (i + 1));
+      });
+      setTimeout(function () { touch('touchend', x2); }, 80);
       return true;
     } catch (e) { return false; }
   }
