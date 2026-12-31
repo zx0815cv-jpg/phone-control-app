@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider-ttsfix).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-realgain-slider-ttsfix';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -1181,23 +1181,33 @@ struct WebView: UIViewRepresentable {
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate
             var samples: [Int16] = []
             var sampleRate: Double = 22050
-            synthesizer.write(utterance) { [weak self] buffer in
-                guard let self = self, let pcm = buffer as? AVAudioPCMBuffer else { return }
-                if pcm.frameLength == 0 {
-                    let wav = Self.wavData(samples: samples, sampleRate: sampleRate)
-                    let b64 = wav.base64EncodedString()
-                    DispatchQueue.main.async {
-                        self.store.webView?.evaluateJavaScript("window.__omePlayTts && window.__omePlayTts('\(b64)')", completionHandler: nil)
-                    }
-                    return
+            var sent = false
+            var idleTimer: DispatchWorkItem?
+            func finish() {
+                if sent { return }
+                sent = true
+                let wav = Self.wavData(samples: samples, sampleRate: sampleRate)
+                let b64 = wav.base64EncodedString()
+                DispatchQueue.main.async { [weak self] in
+                    self?.store.webView?.evaluateJavaScript("window.__omePlayTts && window.__omePlayTts('\(b64)')", completionHandler: nil)
                 }
+            }
+            synthesizer.write(utterance) { buffer in
+                guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+                if pcm.frameLength == 0 { finish(); return }
                 sampleRate = pcm.format.sampleRate
                 if let channel = pcm.floatChannelData?[0] {
                     for i in 0..<Int(pcm.frameLength) {
                         let v = max(-1.0, min(1.0, channel[i]))
                         samples.append(Int16(v * 32767))
                     }
+                } else if let channel = pcm.int16ChannelData?[0] {
+                    for i in 0..<Int(pcm.frameLength) { samples.append(channel[i]) }
                 }
+                idleTimer?.cancel()
+                let work = DispatchWorkItem { finish() }
+                idleTimer = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
             }
         }
 
