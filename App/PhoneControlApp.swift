@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -353,7 +353,7 @@ struct WebView: UIViewRepresentable {
   function teardownFxGraph() {
     if (!fx) return;
     try { fx.gateTimer && clearInterval(fx.gateTimer); } catch (e) {}
-    ['source', 'gate', 'comp', 'gain'].forEach(function (k) {
+    ['source', 'gate', 'comp', 'gain', 'shaper'].forEach(function (k) {
       try { fx[k] && fx[k].disconnect(); } catch (e) {}
     });
     try { fx.processedTrack && fx.processedTrack.stop(); } catch (e) {}
@@ -395,11 +395,19 @@ struct WebView: UIViewRepresentable {
       var comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -12; comp.knee.value = 24; comp.ratio.value = 2;
       comp.attack.value = 0.01; comp.release.value = 0.25;
-      var gain = ctx.createGain(); gain.gain.value = clamp(Number(settings.voiceGain) || 1, 0, 2);
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
       source.connect(gate);
-      gate.connect(comp); comp.connect(gain); gain.connect(dest);
+      var gain = ctx.createGain();
+      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 6);
+      var shaper = ctx.createWaveShaper();
+      var curve = new Float32Array(1024);
+      for (var ci = 0; ci < 1024; ci++) {
+        var cx = ci / 511.5 - 1;
+        curve[ci] = Math.max(-1, Math.min(1, cx));
+      }
+      shaper.curve = curve;
+      gate.connect(comp); comp.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
       var gateTimer = setInterval(function () {
@@ -412,7 +420,7 @@ struct WebView: UIViewRepresentable {
       fx = {
         originalTrack: originalTrack, processedTrack: processedTrack,
         source: source, gate: gate,
-        comp: comp, gain: gain, gateTimer: gateTimer
+        comp: comp, gain: gain, shaper: shaper, gateTimer: gateTimer
       };
       return replaceAudioTrack(processedTrack).then(function () {
         renderFxStatus();
@@ -804,9 +812,10 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
 
     var gainRow = el('div', null, rowStyle);
-    gainRow.appendChild(el('span', '輸出增益'));
+    gainRow.appendChild(el('span', '爆音增益（1=原音，拉高爆音）'));
     var gain = document.createElement('input');
-    gain.type = 'range'; gain.min = '0'; gain.max = '2'; gain.step = '0.05'; gain.value = settings.voiceGain;
+    gain.type = 'range'; gain.min = '1'; gain.max = '6'; gain.step = '0.1';
+    gain.value = clamp(Number(settings.voiceGain) || 1, 1, 6);
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
