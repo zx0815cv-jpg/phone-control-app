@@ -1,212 +1,940 @@
 import SwiftUI
 import WebKit
-@main struct PhoneControlApp: App {
-    var body: some Scene { WindowGroup { ContentView() } }
-}
-class WebViewStore: ObservableObject {
-    weak var webView: WKWebView?
-}
-struct ContentView: View {
-    @StateObject private var store = WebViewStore()
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            WebView(store: store).ignoresSafeArea()
-            HStack(spacing: 12) {
-                Button("下一位") {
-                    let js = """
-                    (function(){
-                      function isVisible(el) {
-                        if (!el) { return false; }
-                        var rect = el.getBoundingClientRect();
-                        var style = window.getComputedStyle(el);
-                        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-                      }
-                      function tap(el) {
-                        try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) {}
-                        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
-                          var event;
-                          try {
-                            event = new PointerEvent(type, {bubbles: true, cancelable: true, view: window, pointerId: 1, pointerType: 'touch', isPrimary: true});
-                          } catch (e) {
-                            event = new MouseEvent(type, {bubbles: true, cancelable: true, view: window});
-                          }
-                          el.dispatchEvent(event);
-                        });
-                      }
-                      var selectors = [
-                        'button[aria-label*="next" i]',
-                        'button[aria-label*="skip" i]',
-                        'button[aria-label*="下一位"]',
-                        'button[aria-label*="下一個"]',
-                        '[role="button"][aria-label*="next" i]',
-                        '[role="button"][aria-label*="skip" i]',
-                        '[role="button"][aria-label*="下一位"]',
-                        'a[aria-label*="next" i]',
-                        'a[aria-label*="skip" i]',
-                        '[data-testid*="next" i]',
-                        '[data-testid*="skip" i]',
-                        'button[class*="next" i]',
-                        'button[class*="skip" i]',
-                        '[role="button"][class*="next" i]',
-                        '[role="button"][class*="skip" i]',
-                        '[class*="next-button" i]',
-                        '[class*="skip-button" i]',
-                        '[class*="btn-next" i]',
-                        '[class*="btn-skip" i]',
-                        '[id*="next" i]',
-                        '[id*="skip" i]'
-                      ];
-                      for (var i = 0; i < selectors.length; i++) {
-                        var matches = document.querySelectorAll(selectors[i]);
-                        for (var j = 0; j < matches.length; j++) {
-                          if (isVisible(matches[j])) { tap(matches[j]); return 'clicked-selector:' + selectors[i]; }
-                        }
-                      }
-                      var candidates = Array.from(document.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]'));
-                      var target = candidates.find(function(el){
-                        if (!isVisible(el)) { return false; }
-                        var text = ((el.innerText || el.textContent || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.className || '') + ' ' + (el.id || '')).toLowerCase();
-                        return text.includes('next') || text.includes('skip') || text.includes('下一位') || text.includes('下一個');
-                      });
-                      if (target) { tap(target); return 'clicked-text'; }
-                      var startX = window.innerWidth * 0.85;
-                      var endX = window.innerWidth * 0.15;
-                      var y = window.innerHeight * 0.5;
-                      var swipeTarget = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
-                      function touch(type, x) {
-                        var event;
-                        try {
-                          var t = new Touch({identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y});
-                          event = new TouchEvent(type, {bubbles: true, cancelable: true, view: window, touches: type === 'touchend' ? [] : [t], targetTouches: type === 'touchend' ? [] : [t], changedTouches: [t]});
-                        } catch (e) {
-                          event = new Event(type, {bubbles: true, cancelable: true});
-                          var point = {identifier: 1, target: swipeTarget, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y};
-                          Object.defineProperty(event, 'touches', {value: type === 'touchend' ? [] : [point]});
-                          Object.defineProperty(event, 'targetTouches', {value: type === 'touchend' ? [] : [point]});
-                          Object.defineProperty(event, 'changedTouches', {value: [point]});
-                        }
-                        swipeTarget.dispatchEvent(event);
-                      }
-                      touch('touchstart', startX);
-                      for (var step = 1; step <= 5; step++) {
-                        touch('touchmove', startX + (endX - startX) * step / 5);
-                      }
-                      touch('touchend', endX);
-                      function key(keyName, code, keyCode) {
-                        ['keydown', 'keyup'].forEach(function(type) {
-                          var event = new KeyboardEvent(type, {key: keyName, code: code, bubbles: true, cancelable: true, view: window});
-                          Object.defineProperty(event, 'keyCode', {value: keyCode});
-                          Object.defineProperty(event, 'which', {value: keyCode});
-                          (document.body || document).dispatchEvent(event);
-                        });
-                      }
-                      key('ArrowRight', 'ArrowRight', 39);
-                      key(' ', 'Space', 32);
-                      return 'swiped-and-keyboard';
-                    })();
-                    """
-                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.6))
-                .foregroundColor(.white)
-                .cornerRadius(20)
-                Button("子母") {
-                    let js = """
-                    (function(){
-                      var videos = Array.from(document.querySelectorAll('video'));
-                      var video = null;
-                      var largestArea = 0;
-                      videos.forEach(function(candidate){
-                        var rect = candidate.getBoundingClientRect();
-                        var area = rect.width * rect.height;
-                        if (area > largestArea) {
-                          largestArea = area;
-                          video = candidate;
-                        }
-                      });
-                      if (!video) { return 'no-video'; }
-                      if (typeof video.webkitSetPresentationMode === 'function') {
-                        try {
-                          video.webkitSetPresentationMode('fullscreen');
-                        } catch (e) {}
-                        setTimeout(function(){
-                          try {
-                            video.webkitSetPresentationMode('picture-in-picture');
-                          } catch (e) {
-                            // Keep fullscreen so swiping home can trigger automatic PiP.
-                          }
-                        }, 800);
-                        return 'webkit-fullscreen-then-pip';
-                      }
-                      if (typeof video.requestPictureInPicture === 'function') {
-                        var result = video.requestPictureInPicture();
-                        if (result && typeof result.catch === 'function') {
-                          result.catch(function(){});
-                        }
-                        return 'request-pip';
-                      }
-                      return 'unsupported';
-                    })();
-                    """
-                    store.webView?.evaluateJavaScript(js, completionHandler: nil)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.6))
-                .foregroundColor(.white)
-                .cornerRadius(20)
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, 32)
-            .zIndex(2147483647)
+import UIKit
+
+@main
+struct PhoneControlApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
         }
     }
 }
+
+struct ContentView: View {
+    @StateObject private var store = WebViewStore()
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            WebView(store: store)
+                .ignoresSafeArea()
+
+            HStack(spacing: 10) {
+                Button("下一位") { store.next() }
+                Button("子母") { store.pictureInPicture() }
+            }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color.black.opacity(0.72))
+            .clipShape(Capsule())
+            .padding(.trailing, 12)
+            .padding(.bottom, 18)
+        }
+    }
+}
+
+final class WebViewStore: ObservableObject {
+    weak var webView: WKWebView?
+
+    func next() {
+        let js = """
+        (function () {
+          var els = Array.prototype.slice.call(document.querySelectorAll('button,a,[role="button"],input[type="button"]'));
+          var re = /(next|skip|下一|下一個|下一个)/i;
+          for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el.closest && el.closest('#ome-af-panel,#ome-af-fab,#ome-af-hud')) continue;
+            var label = [el.innerText, el.value,
+              el.getAttribute && el.getAttribute('aria-label'),
+              el.getAttribute && el.getAttribute('title'),
+              el.className, el.id].join(' ');
+            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : {width: 1, height: 1};
+            if (re.test(label) && r.width > 0 && r.height > 0 && !el.disabled) {
+              el.click();
+              return true;
+            }
+          }
+          return false;
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func pictureInPicture() {
+        let js = """
+        (function () {
+          var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+          videos.sort(function (a, b) {
+            var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+            return (rb.width * rb.height) - (ra.width * ra.height);
+          });
+          var v = videos[0];
+          if (!v) return false;
+          try {
+            if (v.webkitSetPresentationMode) {
+              v.webkitSetPresentationMode('fullscreen');
+              setTimeout(function () {
+                try { v.webkitSetPresentationMode('picture-in-picture'); } catch (e) {}
+              }, 350);
+              return true;
+            }
+          } catch (e) {}
+          try {
+            if (document.pictureInPictureEnabled && v.requestPictureInPicture) {
+              v.requestPictureInPicture();
+              return true;
+            }
+          } catch (e) {}
+          return false;
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+}
+
 struct WebView: UIViewRepresentable {
-    let store: WebViewStore
-    static let audioSessionScript = "try { if (navigator.audioSession) { navigator.audioSession.type = 'play-and-record'; } } catch (e) {}"
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    @ObservedObject var store: WebViewStore
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(store: store)
+    }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        let script = WKUserScript(source: Self.audioSessionScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        config.userContentController.addUserScript(script)
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let audioSessionScript = WKUserScript(
+            source: "try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(audioSessionScript)
+
+        // Injected at document start in all frames so the RTCPeerConnection and
+        // getUserMedia hooks are installed before ome.tv creates its call.
+        // The JS itself only builds the panel on the top frame of ome.tv and
+        // its subdomains, so login popups on other domains are not covered.
+        let allFeaturesScript = WKUserScript(
+            source: Self.allFeaturesJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(allFeaturesScript)
+
         let webView = WKWebView(frame: .zero, configuration: config)
-        store.webView = webView
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        webView.load(URLRequest(url: URL(string: "https://ome.tv")!))
+        store.webView = webView
+        if let url = URL(string: "https://ome.tv") {
+            webView.load(URLRequest(url: url))
+        }
         return webView
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        weak var popupViewController: UIViewController?
-        var popupWebView: WKWebView?
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            configuration.allowsInlineMediaPlayback = true
-            configuration.allowsPictureInPictureMediaPlayback = true
-            configuration.mediaTypesRequiringUserActionForPlayback = []
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        store.webView = uiView
+    }
+
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231).
+    private static let allFeaturesJS = #"""
+(function () {
+  'use strict';
+  if (window.__omeAllFeaturesInstalled) return;
+  window.__omeAllFeaturesInstalled = true;
+
+  var VERSION = 'all-features-20261231';
+  var host = (location.hostname || '').toLowerCase();
+  var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
+  var isTop = true;
+  try { isTop = window.top === window; } catch (e) { isTop = false; }
+
+  var SETTINGS_KEY = 'omeAllFeatures.settings.v1';
+  var STATS_KEY = 'omeAllFeatures.stats.v1';
+  var defaults = {
+    hud: true,
+    voiceFx: false,
+    voicePreset: 'Flat',
+    voiceGain: 1,
+    gate: 0.015,
+    dark: false,
+    hideSelf: false,
+    unmirror: false,
+    uncrop: false,
+    autoSkipTimeout: false,
+    panelOpen: false,
+    targetLang: 'ja'
+  };
+  var settings = Object.assign({}, defaults);
+  try {
+    var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (saved && typeof saved === 'object') settings = Object.assign({}, defaults, saved);
+  } catch (e) {}
+  settings.panelOpen = false;
+
+  var stats = { sessions: 0, totalSeconds: 0 };
+  try {
+    var savedStats = JSON.parse(localStorage.getItem(STATS_KEY) || '{}');
+    if (savedStats && typeof savedStats === 'object') {
+      stats.sessions = Number(savedStats.sessions) || 0;
+      stats.totalSeconds = Number(savedStats.totalSeconds) || 0;
+    }
+  } catch (e) {}
+
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+  function saveStats() {
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) {}
+  }
+  function now() { return Date.now(); }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  var pcs = [];
+  var localStream = null;
+  var remoteStream = null;
+  var remoteReadyAt = 0;
+  var sessionStartedAt = 0;
+  var countedTrackIds = {};
+  var lastSkipAt = 0;
+  var noRemoteSince = now();
+  var audioCtx = null;
+  var localAnalyser = null;
+  var remoteAnalyser = null;
+  var analyserSources = [];
+  var lastStats = null;
+  var lastStatsAt = 0;
+  var net = { rtt: null, jitter: null, lost: null, upKbps: null, downKbps: null };
+
+  function rememberPc(pc) {
+    if (!pc || pcs.indexOf(pc) !== -1) return;
+    pcs.push(pc);
+    try {
+      pc.addEventListener('track', function (ev) {
+        try {
+          var stream = (ev.streams && ev.streams[0]) || null;
+          if (stream) setRemoteStream(stream);
+          if (ev.track && ev.track.kind === 'video') {
+            remoteReadyAt = now();
+            noRemoteSince = 0;
+            beginSession(ev.track.id);
+            ev.track.addEventListener('ended', function () {
+              remoteReadyAt = 0;
+              noRemoteSince = now();
+              endSession();
+            });
+          }
+        } catch (e) {}
+      });
+      pc.addEventListener('connectionstatechange', function () {
+        if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          if (!remoteReadyAt) noRemoteSince = noRemoteSince || now();
+          endSession();
+        }
+      });
+    } catch (e) {}
+  }
+
+  function beginSession(trackId) {
+    if (!sessionStartedAt) sessionStartedAt = now();
+    if (trackId && !countedTrackIds[trackId]) {
+      countedTrackIds[trackId] = true;
+      stats.sessions += 1;
+      saveStats();
+      renderStats();
+    }
+  }
+  function endSession() {
+    if (sessionStartedAt) {
+      stats.totalSeconds += Math.max(0, (now() - sessionStartedAt) / 1000);
+      sessionStartedAt = 0;
+      saveStats();
+      renderStats();
+    }
+  }
+  window.addEventListener('beforeunload', endSession);
+
+  // ---- Transparent hooks (installed at document start) ----
+  try {
+    var OriginalPC = window.RTCPeerConnection;
+    if (OriginalPC && !OriginalPC.__omeAllFeaturesWrapped) {
+      var WrappedPC = function () {
+        var pc = Reflect.construct(OriginalPC, arguments, WrappedPC);
+        rememberPc(pc);
+        return pc;
+      };
+      WrappedPC.prototype = OriginalPC.prototype;
+      Object.setPrototypeOf(WrappedPC, OriginalPC);
+      WrappedPC.__omeAllFeaturesWrapped = true;
+      window.RTCPeerConnection = WrappedPC;
+      if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = WrappedPC;
+    }
+  } catch (e) {}
+
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
+        !navigator.mediaDevices.getUserMedia.__omeAllFeaturesWrapped) {
+      var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      var wrappedGUM = function (constraints) {
+        return originalGUM(constraints).then(function (stream) {
+          try {
+            if (stream && stream.getAudioTracks && stream.getAudioTracks().length) {
+              localStream = stream;
+              refreshAnalysers();
+              if (settings.voiceFx) applyVoiceFx().catch(function () {});
+            } else if (stream && !localStream) {
+              localStream = stream;
+            }
+          } catch (e) {}
+          return stream;
+        });
+      };
+      wrappedGUM.__omeAllFeaturesWrapped = true;
+      navigator.mediaDevices.getUserMedia = wrappedGUM;
+    }
+  } catch (e) {}
+
+  function setRemoteStream(stream) {
+    remoteStream = stream;
+    refreshAnalysers();
+  }
+
+  function ensureAudioCtx() {
+    if (!audioCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('AudioContext unavailable');
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () {});
+    return audioCtx;
+  }
+
+  function makeAnalyser(stream) {
+    if (!stream || !stream.getAudioTracks || !stream.getAudioTracks().length) return null;
+    var ctx = ensureAudioCtx();
+    var src = ctx.createMediaStreamSource(stream);
+    var an = ctx.createAnalyser();
+    an.fftSize = 512;
+    an.smoothingTimeConstant = 0.55;
+    src.connect(an);
+    analyserSources.push(src);
+    return an;
+  }
+
+  function refreshAnalysers() {
+    if (!settings.hud && !settings.voiceFx) return;
+    try {
+      if (localStream && !localAnalyser) localAnalyser = makeAnalyser(localStream);
+      if (remoteStream && !remoteAnalyser) remoteAnalyser = makeAnalyser(remoteStream);
+    } catch (e) {}
+  }
+
+  function levelOf(analyser) {
+    if (!analyser) return { pct: 0, db: null };
+    try {
+      var data = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(data);
+      var sum = 0;
+      for (var i = 0; i < data.length; i++) {
+        var v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      var rms = Math.sqrt(sum / data.length);
+      var db = rms > 0.0001 ? 20 * Math.log10(rms) : null;
+      return { pct: clamp(Math.round(rms * 320), 0, 100), db: db, rms: rms };
+    } catch (e) {
+      return { pct: 0, db: null, rms: 0 };
+    }
+  }
+
+  // ---- Voice FX ----
+  var fx = null;
+  var fxError = '';
+
+  function presetParams(name) {
+    if (name === 'Deep') return { low: 7, mid: -2, high: -5, midFreq: 400 };
+    if (name === 'Radio') return { low: -9, mid: 6, high: 2, midFreq: 1400 };
+    if (name === 'Clear') return { low: -3, mid: 3, high: 6, midFreq: 3000 };
+    return { low: 0, mid: 0, high: 0, midFreq: 1000 };
+  }
+
+  function teardownFxGraph() {
+    if (!fx) return;
+    try { fx.gateTimer && clearInterval(fx.gateTimer); } catch (e) {}
+    ['source', 'gate', 'low', 'mid', 'high', 'comp', 'gain'].forEach(function (k) {
+      try { fx[k] && fx[k].disconnect(); } catch (e) {}
+    });
+    try { fx.processedTrack && fx.processedTrack.stop(); } catch (e) {}
+    fx = null;
+  }
+
+  function replaceAudioTrack(track) {
+    var jobs = [];
+    pcs.forEach(function (pc) {
+      try {
+        pc.getSenders().forEach(function (sender) {
+          if (sender.track && sender.track.kind === 'audio') {
+            jobs.push(sender.replaceTrack(track));
+          }
+        });
+      } catch (e) {}
+    });
+    return Promise.all(jobs);
+  }
+
+  function applyVoiceFx() {
+    fxError = '';
+    if (!settings.voiceFx) return disableVoiceFx();
+    if (!localStream || !localStream.getAudioTracks().length) {
+      fxError = '尚未取得本地麥克風，開始通話後會自動套用';
+      renderFxStatus();
+      return Promise.resolve(false);
+    }
+    var originalTrack = localStream.getAudioTracks()[0];
+    try {
+      var ctx = ensureAudioCtx();
+      teardownFxGraph();
+      var sourceStream = new MediaStream([originalTrack]);
+      var source = ctx.createMediaStreamSource(sourceStream);
+      var gateAnalyser = ctx.createAnalyser();
+      gateAnalyser.fftSize = 512;
+      var gate = ctx.createGain();
+      gate.gain.value = 1;
+      var p = presetParams(settings.voicePreset);
+      var low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 200; low.gain.value = p.low;
+      var mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = p.midFreq; mid.Q.value = 0.9; mid.gain.value = p.mid;
+      var high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 5000; high.gain.value = p.high;
+      var comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18; comp.knee.value = 18; comp.ratio.value = 6;
+      comp.attack.value = 0.004; comp.release.value = 0.18;
+      var gain = ctx.createGain(); gain.gain.value = clamp(Number(settings.voiceGain) || 1, 0, 2);
+      var dest = ctx.createMediaStreamDestination();
+      source.connect(gateAnalyser);
+      source.connect(gate);
+      gate.connect(low); low.connect(mid); mid.connect(high);
+      high.connect(comp); comp.connect(gain); gain.connect(dest);
+      var processedTrack = dest.stream.getAudioTracks()[0];
+      if (!processedTrack) throw new Error('processed track unavailable');
+      var gateTimer = setInterval(function () {
+        try {
+          var lv = levelOf(gateAnalyser);
+          var target = (lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.08;
+          gate.gain.setTargetAtTime(target, ctx.currentTime, 0.03);
+        } catch (e) {}
+      }, 60);
+      fx = {
+        originalTrack: originalTrack, processedTrack: processedTrack,
+        source: source, gate: gate, low: low, mid: mid, high: high,
+        comp: comp, gain: gain, gateTimer: gateTimer
+      };
+      return replaceAudioTrack(processedTrack).then(function () {
+        renderFxStatus();
+        return true;
+      }).catch(function (err) {
+        return rollbackVoiceFx(originalTrack, err);
+      });
+    } catch (err) {
+      return rollbackVoiceFx(originalTrack, err);
+    }
+  }
+
+  function rollbackVoiceFx(originalTrack, err) {
+    fxError = 'Voice FX 失敗，已退回原音軌：' + (err && err.message ? err.message : String(err || 'unknown'));
+    teardownFxGraph();
+    var done = function () { renderFxStatus(); return false; };
+    if (originalTrack) return replaceAudioTrack(originalTrack).then(done, done);
+    renderFxStatus();
+    return Promise.resolve(false);
+  }
+
+  function disableVoiceFx() {
+    var originalTrack = fx && fx.originalTrack;
+    teardownFxGraph();
+    fxError = '';
+    renderFxStatus();
+    if (originalTrack) return replaceAudioTrack(originalTrack).then(function () { return true; }, function () { return false; });
+    return Promise.resolve(true);
+  }
+
+  // ---- WebRTC stats ----
+  function updateNetStats() {
+    var pc = pcs.filter(function (p) { return p.connectionState !== 'closed'; })[0] || pcs[0];
+    if (!pc || !pc.getStats) return;
+    pc.getStats().then(function (report) {
+      var cur = { bytesSent: 0, bytesReceived: 0, packetsLost: 0, jitter: null, rtt: null };
+      report.forEach(function (s) {
+        if (s.type === 'outbound-rtp' && !s.isRemote) cur.bytesSent += s.bytesSent || 0;
+        if (s.type === 'inbound-rtp' && !s.isRemote) {
+          cur.bytesReceived += s.bytesReceived || 0;
+          cur.packetsLost += s.packetsLost || 0;
+          if (typeof s.jitter === 'number') cur.jitter = s.jitter;
+        }
+        if (s.type === 'candidate-pair' && (s.nominated || s.state === 'succeeded') &&
+            typeof s.currentRoundTripTime === 'number') cur.rtt = s.currentRoundTripTime;
+        if (s.type === 'remote-inbound-rtp' && typeof s.roundTripTime === 'number') cur.rtt = s.roundTripTime;
+      });
+      var t = now();
+      if (lastStats && t > lastStatsAt) {
+        var dt = (t - lastStatsAt) / 1000;
+        net.upKbps = Math.max(0, (cur.bytesSent - lastStats.bytesSent) * 8 / dt / 1000);
+        net.downKbps = Math.max(0, (cur.bytesReceived - lastStats.bytesReceived) * 8 / dt / 1000);
+      }
+      net.rtt = cur.rtt; net.jitter = cur.jitter; net.lost = cur.packetsLost;
+      lastStats = cur; lastStatsAt = t;
+    }).catch(function () {});
+  }
+
+  // ---- Visual toggles ----
+  var styleEl = null;
+  function applyVisual() {
+    if (!document.documentElement) return;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'ome-all-features-style';
+      (document.head || document.documentElement).appendChild(styleEl);
+    }
+    var css = '';
+    if (settings.dark) {
+      css += 'html.ome-af-dark body{filter:invert(1) hue-rotate(180deg);background:#111;}';
+      css += 'html.ome-af-dark video,html.ome-af-dark img{filter:invert(1) hue-rotate(180deg);}';
+    }
+    if (settings.unmirror) css += 'video{transform:scaleX(-1) !important;}';
+    if (settings.uncrop) css += 'video{object-fit:contain !important;background:#000;}';
+    styleEl.textContent = css;
+    document.documentElement.classList.toggle('ome-af-dark', !!settings.dark);
+
+    var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+    videos.forEach(function (v) {
+      if (v.dataset.omeAfPrevDisplay === undefined) v.dataset.omeAfPrevDisplay = v.style.display || '';
+      if (!settings.hideSelf) v.style.display = v.dataset.omeAfPrevDisplay;
+    });
+    if (settings.hideSelf && videos.length > 1) {
+      var smallest = null, smallestArea = Infinity;
+      videos.forEach(function (v) {
+        var r = v.getBoundingClientRect();
+        var area = Math.max(0, r.width) * Math.max(0, r.height);
+        if (area > 0 && area < smallestArea) { smallestArea = area; smallest = v; }
+      });
+      if (smallest) smallest.style.display = 'none';
+    }
+  }
+
+  function findNextButton() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('button,a,[role="button"],input[type="button"]'));
+    var re = /(next|skip|下一|下一個|下一个)/i;
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.closest && el.closest('#ome-af-panel,#ome-af-fab,#ome-af-hud')) continue;
+      var label = [el.innerText, el.value, el.getAttribute && el.getAttribute('aria-label'),
+        el.getAttribute && el.getAttribute('title'), el.className, el.id].join(' ');
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
+      if (re.test(label) && r.width > 0 && r.height > 0 && !el.disabled) return el;
+    }
+    return null;
+  }
+
+  function remoteVideoReady() {
+    if (remoteReadyAt) return true;
+    if (remoteStream && remoteStream.getVideoTracks) {
+      var live = remoteStream.getVideoTracks().some(function (t) { return t.readyState === 'live' && t.enabled; });
+      if (!live) return false;
+      var videos = document.querySelectorAll('video');
+      for (var i = 0; i < videos.length; i++) {
+        if (videos[i].srcObject === remoteStream &&
+            videos[i].readyState >= 2 && videos[i].videoWidth > 0 && !videos[i].paused) return true;
+      }
+      return live;
+    }
+    return false;
+  }
+
+  function checkAutoSkip() {
+    if (!settings.autoSkipTimeout) return;
+    if (remoteVideoReady()) { noRemoteSince = 0; return; }
+    if (!noRemoteSince) noRemoteSince = now();
+    if (now() - noRemoteSince >= 30000 && now() - lastSkipAt >= 35000) {
+      var btn = findNextButton();
+      if (btn) {
+        lastSkipAt = now();
+        noRemoteSince = now();
+        try { btn.click(); } catch (e) {}
+      }
+    }
+  }
+
+  // ---- Chat input / translation / phrases ----
+  function findChatInput() {
+    var els = Array.prototype.slice.call(document.querySelectorAll(
+      'textarea,input[type="text"],input:not([type]),[contenteditable="true"]'));
+    var best = null, bestScore = -1;
+    els.forEach(function (el) {
+      if (el.closest && el.closest('#ome-af-panel')) return;
+      var r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 10) return;
+      var style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return;
+      var hint = [el.placeholder, el.getAttribute && el.getAttribute('aria-label'), el.className, el.id].join(' ');
+      var score = r.width + (/message|chat|type|訊息|留言/i.test(hint) ? 1000 : 0);
+      if (score > bestScore) { bestScore = score; best = el; }
+    });
+    return best;
+  }
+
+  function fillChatInput(text) {
+    var el = findChatInput();
+    if (!el) return false;
+    try {
+      el.focus();
+      if (el.isContentEditable) {
+        el.textContent = text;
+      } else {
+        var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        var setter = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (setter && setter.set) setter.set.call(el, text); else el.value = text;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function translateText(text, target) {
+    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+      encodeURIComponent(target) + '&dt=t&q=' + encodeURIComponent(text);
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (data) {
+      if (!data || !Array.isArray(data[0])) throw new Error('unexpected response');
+      return data[0].map(function (part) { return part && part[0] ? part[0] : ''; }).join('');
+    });
+  }
+
+  var PHRASES = [
+    '你好，很高興認識你', '你是哪裡人？', '可以慢一點說嗎？', '謝謝你，祝你有美好的一天',
+    'Hi, nice to meet you!', 'Where are you from?', 'Could you speak more slowly?', 'Have a great day!',
+    'こんにちは、はじめまして', 'どこから来ましたか？', 'もう少しゆっくり話してください', 'ありがとう、良い一日を'
+  ];
+
+  // ---- UI ----
+  var fab = null, panel = null, hud = null;
+  var els = {};
+
+  function el(tag, text, style) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (style) n.setAttribute('style', style);
+    return n;
+  }
+  var btnStyle = 'background:#222;color:#fff;border:1px solid #555;border-radius:8px;padding:7px 10px;margin:3px;font-size:14px;';
+  var rowStyle = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #333;';
+
+  function toggleRow(label, key, onChange) {
+    var row = el('label', null, rowStyle);
+    row.appendChild(el('span', label));
+    var input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!settings[key];
+    input.style.width = '22px'; input.style.height = '22px';
+    input.addEventListener('change', function () {
+      settings[key] = input.checked;
+      saveSettings();
+      if (onChange) onChange(input.checked);
+      syncUi();
+    });
+    row.appendChild(input);
+    els['toggle_' + key] = input;
+    return row;
+  }
+
+  function buildUi() {
+    if (!isOme || !isTop || !document.body || fab) return;
+
+    hud = el('div', null,
+      'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.68);color:#fff;' +
+      'font:12px/1.5 -apple-system,sans-serif;padding:8px 10px;border-radius:10px;pointer-events:none;min-width:168px;');
+    hud.id = 'ome-af-hud';
+    els.hudBody = el('div');
+    hud.appendChild(els.hudBody);
+    document.body.appendChild(hud);
+
+    fab = el('button', '功能',
+      'position:fixed;left:12px;bottom:18px;z-index:2147483001;background:rgba(20,20,20,.88);color:#fff;' +
+      'border:1px solid #777;border-radius:999px;padding:11px 16px;font-size:15px;');
+    fab.id = 'ome-af-fab';
+    fab.addEventListener('click', function () {
+      settings.panelOpen = !settings.panelOpen;
+      saveSettings();
+      syncUi();
+      refreshAnalysers();
+    });
+    document.body.appendChild(fab);
+
+    panel = el('div', null,
+      'position:fixed;left:8px;right:72px;bottom:66px;z-index:2147483001;max-height:68vh;overflow:auto;' +
+      'background:rgba(16,16,16,.96);color:#fff;border:1px solid #555;border-radius:14px;padding:12px;' +
+      'font:14px/1.45 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);');
+    panel.id = 'ome-af-panel';
+
+    var header = el('div', null, 'display:flex;justify-content:space-between;align-items:center;');
+    header.appendChild(el('strong', 'OmeTV 功能 ' + VERSION));
+    var close = el('button', '關閉', btnStyle);
+    close.addEventListener('click', function () { settings.panelOpen = false; saveSettings(); syncUi(); });
+    header.appendChild(close);
+    panel.appendChild(header);
+
+    panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
+    panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
+
+    var presetRow = el('div', null, rowStyle);
+    presetRow.appendChild(el('span', 'Voice FX 預設'));
+    var preset = document.createElement('select');
+    ['Flat', 'Deep', 'Radio', 'Clear'].forEach(function (name) {
+      var o = el('option', name); o.value = name; preset.appendChild(o);
+    });
+    preset.value = settings.voicePreset;
+    preset.addEventListener('change', function () {
+      settings.voicePreset = preset.value; saveSettings();
+      if (settings.voiceFx) applyVoiceFx().catch(function () {});
+    });
+    presetRow.appendChild(preset);
+    panel.appendChild(presetRow);
+
+    var gainRow = el('div', null, rowStyle);
+    gainRow.appendChild(el('span', '輸出增益'));
+    var gain = document.createElement('input');
+    gain.type = 'range'; gain.min = '0'; gain.max = '2'; gain.step = '0.05'; gain.value = settings.voiceGain;
+    gain.addEventListener('input', function () {
+      settings.voiceGain = Number(gain.value); saveSettings();
+      if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
+    });
+    gainRow.appendChild(gain);
+    panel.appendChild(gainRow);
+
+    var gateRow = el('div', null, rowStyle);
+    gateRow.appendChild(el('span', 'Noise gate 門檻'));
+    var gate = document.createElement('input');
+    gate.type = 'range'; gate.min = '0'; gate.max = '0.08'; gate.step = '0.005'; gate.value = settings.gate;
+    gate.addEventListener('input', function () { settings.gate = Number(gate.value); saveSettings(); });
+    gateRow.appendChild(gate);
+    panel.appendChild(gateRow);
+    els.fxStatus = el('div', '', 'color:#ffb3b3;min-height:18px;padding:4px 0;');
+    panel.appendChild(els.fxStatus);
+
+    panel.appendChild(el('h3', '文字翻譯', 'margin:12px 0 6px;font-size:15px;'));
+    els.translateInput = document.createElement('textarea');
+    els.translateInput.placeholder = '輸入要翻譯的文字';
+    els.translateInput.setAttribute('style', 'width:100%;box-sizing:border-box;min-height:58px;border-radius:8px;padding:8px;font-size:15px;');
+    panel.appendChild(els.translateInput);
+    var langRow = el('div', null, rowStyle);
+    langRow.appendChild(el('span', '目標語言'));
+    var lang = document.createElement('select');
+    [['ja', '日文'], ['en', '英文'], ['ko', '韓文'], ['vi', '越南文'], ['th', '泰文'],
+     ['id', '印尼文'], ['es', '西班牙文'], ['pt', '葡萄牙文'], ['ru', '俄文'], ['zh-TW', '繁體中文']
+    ].forEach(function (pair) {
+      var o = el('option', pair[1]); o.value = pair[0]; lang.appendChild(o);
+    });
+    lang.value = settings.targetLang;
+    lang.addEventListener('change', function () { settings.targetLang = lang.value; saveSettings(); });
+    langRow.appendChild(lang);
+    panel.appendChild(langRow);
+    var translateBtn = el('button', '翻譯', btnStyle);
+    els.translateResult = el('div', '', 'white-space:pre-wrap;background:#222;border-radius:8px;padding:8px;min-height:22px;margin:6px 0;');
+    translateBtn.addEventListener('click', function () {
+      var text = els.translateInput.value.trim();
+      if (!text) { els.translateResult.textContent = '請先輸入文字'; return; }
+      els.translateResult.textContent = '翻譯中…';
+      translateText(text, settings.targetLang).then(function (out) {
+        els.translateResult.textContent = out;
+        els.lastTranslation = out;
+      }).catch(function (err) {
+        els.translateResult.textContent = '翻譯失敗：' + (err && err.message ? err.message : String(err));
+      });
+    });
+    panel.appendChild(translateBtn);
+    var fillBtn = el('button', '填入聊天框', btnStyle);
+    fillBtn.addEventListener('click', function () {
+      var text = els.lastTranslation || els.translateResult.textContent;
+      els.translateResult.textContent = fillChatInput(text) ? text : '找不到聊天輸入框，請先開始聊天';
+    });
+    panel.appendChild(fillBtn);
+    panel.appendChild(els.translateResult);
+
+    panel.appendChild(el('h3', '常用句（點了填入，不自動送出）', 'margin:12px 0 6px;font-size:15px;'));
+    var phraseBox = el('div');
+    PHRASES.forEach(function (phrase) {
+      var b = el('button', phrase, btnStyle);
+      b.addEventListener('click', function () {
+        if (!fillChatInput(phrase)) els.translateResult.textContent = '找不到聊天輸入框，請先開始聊天';
+      });
+      phraseBox.appendChild(b);
+    });
+    panel.appendChild(phraseBox);
+
+    panel.appendChild(el('h3', '畫面與連線', 'margin:12px 0 6px;font-size:15px;'));
+    panel.appendChild(toggleRow('Dark mode（不反轉視訊）', 'dark', applyVisual));
+    panel.appendChild(toggleRow('隱藏自己鏡頭', 'hideSelf', applyVisual));
+    panel.appendChild(toggleRow('取消鏡像', 'unmirror', applyVisual));
+    panel.appendChild(toggleRow('取消裁切', 'uncrop', applyVisual));
+    panel.appendChild(toggleRow('連線逾時 30 秒自動跳', 'autoSkipTimeout', function (on) {
+      noRemoteSince = on ? now() : 0;
+    }));
+
+    panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
+    els.statsBody = el('div');
+    panel.appendChild(els.statsBody);
+    var clearBtn = el('button', '清除統計', btnStyle);
+    clearBtn.addEventListener('click', function () {
+      stats = { sessions: 0, totalSeconds: 0 };
+      countedTrackIds = {};
+      saveStats(); renderStats();
+    });
+    panel.appendChild(clearBtn);
+
+    document.body.appendChild(panel);
+    syncUi();
+    applyVisual();
+    renderStats();
+    renderFxStatus();
+  }
+
+  function syncUi() {
+    if (panel) panel.style.display = settings.panelOpen ? 'block' : 'none';
+    if (hud) hud.style.display = settings.hud ? 'block' : 'none';
+    Object.keys(defaults).forEach(function (key) {
+      var input = els['toggle_' + key];
+      if (input) input.checked = !!settings[key];
+    });
+  }
+  function renderFxStatus() {
+    if (els.fxStatus) els.fxStatus.textContent = fxError || '';
+  }
+  function renderStats() {
+    if (!els.statsBody) return;
+    var current = sessionStartedAt ? (now() - sessionStartedAt) / 1000 : 0;
+    els.statsBody.textContent =
+      'Session 次數：' + stats.sessions + '　累計聊天：' + fmtTime(stats.totalSeconds + current) +
+      '　本次：' + fmtTime(current);
+  }
+  function bar(pct) {
+    var filled = Math.round(clamp(pct, 0, 100) / 10);
+    return '█'.repeat(filled) + '░'.repeat(10 - filled);
+  }
+  function renderHud() {
+    if (!els.hudBody || !settings.hud) return;
+    refreshAnalysers();
+    var local = levelOf(localAnalyser);
+    var remote = levelOf(remoteAnalyser);
+    function dbText(v) { return v.db == null ? '-- dB' : v.db.toFixed(0) + ' dB'; }
+    function num(v, unit, digits) {
+      return v == null || !isFinite(v) ? '--' : v.toFixed(digits == null ? 0 : digits) + unit;
+    }
+    var current = sessionStartedAt ? (now() - sessionStartedAt) / 1000 : 0;
+    els.hudBody.textContent =
+      '我 ' + bar(local.pct) + ' ' + dbText(local) + '\n' +
+      '對方 ' + bar(remote.pct) + ' ' + dbText(remote) + '\n' +
+      'Ping ' + num(net.rtt == null ? null : net.rtt * 1000, ' ms') +
+      '　Jitter ' + num(net.jitter == null ? null : net.jitter * 1000, ' ms') + '\n' +
+      '遺失 ' + (net.lost == null ? '--' : net.lost) +
+      '　上行 ' + num(net.upKbps, ' kbps') + '　下行 ' + num(net.downKbps, ' kbps') + '\n' +
+      '聊天 ' + fmtTime(current) + '　Session ' + stats.sessions;
+    els.hudBody.style.whiteSpace = 'pre-line';
+  }
+
+  function boot() {
+    if (!isOme || !isTop) return;
+    buildUi();
+    applyVisual();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+  setInterval(function () {
+    if (isOme && isTop && !fab) boot();
+    applyVisual();
+    checkAutoSkip();
+    renderStats();
+  }, 2000);
+  setInterval(renderHud, 300);
+  setInterval(updateNetStats, 1000);
+})();
+"""#
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let store: WebViewStore
+        private var popupWebView: WKWebView?
+        private weak var popupViewController: UIViewController?
+
+        init(store: WebViewStore) {
+            self.store = store
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
             let popup = WKWebView(frame: .zero, configuration: configuration)
-            popupWebView = popup
             popup.navigationDelegate = self
             popup.uiDelegate = self
-            popup.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+            popup.customUserAgent = webView.customUserAgent
+            popupWebView = popup
+
             let viewController = UIViewController()
-            viewController.view = popup
+            viewController.view.backgroundColor = .black
+            popup.translatesAutoresizingMaskIntoConstraints = false
+            viewController.view.addSubview(popup)
+            NSLayoutConstraint.activate([
+                popup.leadingAnchor.constraint(equalTo: viewController.view.leadingAnchor),
+                popup.trailingAnchor.constraint(equalTo: viewController.view.trailingAnchor),
+                popup.topAnchor.constraint(equalTo: viewController.view.topAnchor),
+                popup.bottomAnchor.constraint(equalTo: viewController.view.bottomAnchor)
+            ])
             viewController.modalPresentationStyle = .fullScreen
             popupViewController = viewController
-            webView.window?.rootViewController?.present(viewController, animated: true)
+
+            if let presenter = Self.topViewController() {
+                presenter.present(viewController, animated: true)
+            }
             return popup
         }
+
         func webViewDidClose(_ webView: WKWebView) {
-            popupViewController?.dismiss(animated: true)
-            popupViewController = nil
-            popupWebView = nil
+            if webView === popupWebView {
+                popupViewController?.dismiss(animated: true)
+                popupViewController = nil
+                popupWebView = nil
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(.allow)
+        }
+
+        private static func topViewController() -> UIViewController? {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+                ?? scenes.flatMap { $0.windows }.first
+            var top = window?.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            return top
         }
     }
 }
