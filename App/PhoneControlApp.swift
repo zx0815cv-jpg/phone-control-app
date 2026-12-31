@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -501,8 +501,11 @@ struct WebView: UIViewRepresentable {
         src.connect(g);
         if (fx && fx.comp) g.connect(fx.comp);
         else if (fx && fx.dest) g.connect(fx.dest);
+        else g.connect(ctx.destination);
         src.start();
-      }).catch(function () {});
+        fxError = '自動講話已送出（' + Math.round(audio.duration * 10) / 10 + ' 秒）';
+        renderFxStatus();
+      }).catch(function (e) { fxError = '自動講話解碼失敗：' + e.message; renderFxStatus(); });
     } catch (e) {}
   };
 
@@ -562,7 +565,7 @@ struct WebView: UIViewRepresentable {
       }
       net.rtt = cur.rtt; net.jitter = cur.jitter; net.lost = cur.packetsLost;
       lastStats = cur; lastStatsAt = t;
-    }).catch(function () {});
+    }).catch(function (e) { fxError = '自動講話解碼失敗：' + e.message; renderFxStatus(); });
   }
 
   // ---- Visual toggles ----
