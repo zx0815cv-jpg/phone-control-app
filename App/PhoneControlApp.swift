@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -399,14 +399,14 @@ struct WebView: UIViewRepresentable {
       var gate = ctx.createGain();
       gate.gain.value = 1;
       var comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = settings.soundcard ? -32 : -24; comp.knee.value = 12;
-      comp.ratio.value = settings.soundcard ? 10 : 4;
+      comp.threshold.value = settings.soundcard ? -50 : -24; comp.knee.value = 6;
+      comp.ratio.value = settings.soundcard ? 20 : 4;
       comp.attack.value = 0.01; comp.release.value = 0.25;
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
       source.connect(gate);
       var gain = ctx.createGain();
-      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 20);
+      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 100);
       var shaper = ctx.createWaveShaper();
       var curve = new Float32Array(1024);
       for (var ci = 0; ci < 1024; ci++) {
@@ -415,13 +415,15 @@ struct WebView: UIViewRepresentable {
       }
       shaper.curve = curve;
       shaper.oversample = 'none';
-      gate.connect(comp); comp.connect(gain); gain.connect(shaper); shaper.connect(dest);
+      var pre = ctx.createGain();
+      pre.gain.value = settings.soundcard ? 10 : 3;
+      gate.connect(pre); pre.connect(comp); comp.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
       var gateTimer = setInterval(function () {
         try {
           var lv = levelOf(gateAnalyser);
-          var target = (lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4;
+          var target = settings.soundcard ? 1 : ((lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4);
           gate.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
         } catch (e) {}
       }, 60);
@@ -451,7 +453,7 @@ struct WebView: UIViewRepresentable {
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       ctx.decodeAudioData(bytes.buffer).then(function (audio) {
         var src = ctx.createBufferSource(); src.buffer = audio;
-        var g = ctx.createGain(); g.gain.value = 1.5;
+        var g = ctx.createGain(); g.gain.value = 4;
         src.connect(g);
         if (fx && fx.comp) g.connect(fx.comp);
         else if (fx && fx.dest) g.connect(fx.dest);
@@ -853,7 +855,7 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('聲卡超大聲（一鍵佔滿爆音）', 'soundcard', function () {
       if (settings.soundcard) {
         settings.prevVoiceFx = settings.voiceFx; settings.prevVoiceGain = settings.voiceGain;
-        settings.voiceFx = true; settings.voiceGain = 12;
+        settings.voiceFx = true; settings.voiceGain = 50;
       } else {
         settings.voiceFx = !!settings.prevVoiceFx;
         settings.voiceGain = Number(settings.prevVoiceGain) || 1;
@@ -863,10 +865,10 @@ struct WebView: UIViewRepresentable {
     }));
 
     var gainRow = el('div', null, rowStyle);
-    gainRow.appendChild(el('span', '爆音增益（1=原音，最高20倍佔滿爆音）'));
+    gainRow.appendChild(el('span', '爆音增益（1=原音，最高100倍佔滿爆音）'));
     var gain = document.createElement('input');
-    gain.type = 'range'; gain.min = '1'; gain.max = '20'; gain.step = '0.1';
-    gain.value = clamp(Number(settings.voiceGain) || 1, 1, 20);
+    gain.type = 'range'; gain.min = '1'; gain.max = '100'; gain.step = '0.1';
+    gain.value = clamp(Number(settings.voiceGain) || 1, 1, 100);
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
