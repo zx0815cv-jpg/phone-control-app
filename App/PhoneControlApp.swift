@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -417,7 +417,7 @@ struct WebView: UIViewRepresentable {
       shaper.oversample = 'none';
       var pre = ctx.createGain();
       pre.gain.value = settings.soundcard ? 10 : 3;
-      gate.connect(pre); pre.connect(comp); comp.connect(gain); gain.connect(shaper); shaper.connect(dest);
+      gate.connect(pre); pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
       var gateTimer = setInterval(function () {
@@ -430,7 +430,7 @@ struct WebView: UIViewRepresentable {
       fx = {
         originalTrack: originalTrack, processedTrack: processedTrack,
         source: source, gate: gate,
-        comp: comp, gain: gain, shaper: shaper, dest: dest, gateTimer: gateTimer
+        comp: pre, gain: gain, shaper: shaper, dest: dest, gateTimer: gateTimer
       };
       return replaceAudioTrack(processedTrack).then(function () {
         renderFxStatus();
