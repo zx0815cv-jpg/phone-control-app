@@ -21,7 +21,6 @@ struct ContentView: View {
 
             HStack(spacing: 10) {
                 Button("下一位") { store.next() }
-                Button("子母") { store.pictureInPicture() }
             }
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(.white)
@@ -62,36 +61,6 @@ final class WebViewStore: ObservableObject {
         webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func pictureInPicture() {
-        let js = """
-        (function () {
-          var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-          videos.sort(function (a, b) {
-            var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-            return (rb.width * rb.height) - (ra.width * ra.height);
-          });
-          var v = videos[0];
-          if (!v) return false;
-          try {
-            if (v.webkitSetPresentationMode) {
-              v.webkitSetPresentationMode('fullscreen');
-              setTimeout(function () {
-                try { v.webkitSetPresentationMode('picture-in-picture'); } catch (e) {}
-              }, 350);
-              return true;
-            }
-          } catch (e) {}
-          try {
-            if (document.pictureInPictureEnabled && v.requestPictureInPicture) {
-              v.requestPictureInPicture();
-              return true;
-            }
-          } catch (e) {}
-          return false;
-        })();
-        """
-        webView?.evaluateJavaScript(js, completionHandler: nil)
-    }
 }
 
 struct WebView: UIViewRepresentable {
