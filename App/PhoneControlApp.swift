@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -286,6 +286,15 @@ struct WebView: UIViewRepresentable {
         !navigator.mediaDevices.getUserMedia.__omeAllFeaturesWrapped) {
       var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       var wrappedGUM = function (constraints) {
+        try {
+          if (constraints && constraints.audio) {
+            var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
+            audio.autoGainControl = false;
+            audio.noiseSuppression = false;
+            audio.echoCancellation = false;
+            constraints = Object.assign({}, constraints, { audio: audio });
+          }
+        } catch (e) {}
         return originalGUM(constraints).then(function (stream) {
           try {
             if (stream && stream.getAudioTracks && stream.getAudioTracks().length) {
@@ -307,6 +316,7 @@ struct WebView: UIViewRepresentable {
   function setRemoteStream(stream) {
     remoteStream = stream;
     refreshAnalysers();
+    applyAudioMute();
   }
 
   function ensureAudioCtx() {
@@ -467,8 +477,12 @@ struct WebView: UIViewRepresentable {
       var gateTimer = setInterval(function () {
         try {
           var lv = levelOf(gateAnalyser);
-          var target = 1;
-          gate.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
+          gate.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
+          if (settings.soundcard && lv.db != null && lv.db > -60) {
+            var needDb = -6 - lv.db;
+            var needGain = Math.pow(10, needDb / 20);
+            pre.gain.setTargetAtTime(clamp(needGain, 1, 2000), ctx.currentTime, 0.15);
+          }
         } catch (e) {}
       }, 60);
       fx = {
