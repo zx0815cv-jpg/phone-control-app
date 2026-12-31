@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -206,6 +206,11 @@ struct WebView: UIViewRepresentable {
   var audioCtx = null;
   var localAnalyser = null;
   var remoteAnalyser = null;
+  var remotePeakPct = 0, remotePeakAt = 0;
+  var remoteAnalyserStream = null;
+  var remoteAnalyserSource = null;
+  var localAnalyserStream = null;
+  var localAnalyserSource = null;
   var analyserSources = [];
   var lastStats = null;
   var lastStatsAt = 0;
@@ -323,14 +328,26 @@ struct WebView: UIViewRepresentable {
     an.smoothingTimeConstant = 0.55;
     src.connect(an);
     analyserSources.push(src);
+    an.__source = src;
     return an;
   }
 
   function refreshAnalysers() {
     if (!settings.hud && !settings.voiceFx) return;
     try {
-      if (localStream && !localAnalyser) localAnalyser = makeAnalyser(localStream);
-      if (remoteStream && !remoteAnalyser) remoteAnalyser = makeAnalyser(remoteStream);
+      if (localStream && localAnalyserStream !== localStream) {
+        try { localAnalyserSource && localAnalyserSource.disconnect(); } catch (e) {}
+        localAnalyser = makeAnalyser(localStream);
+        localAnalyserSource = localAnalyser ? localAnalyser.__source : null;
+        localAnalyserStream = localStream;
+      }
+      if (remoteStream && remoteAnalyserStream !== remoteStream) {
+        try { remoteAnalyserSource && remoteAnalyserSource.disconnect(); } catch (e) {}
+        remoteAnalyser = makeAnalyser(remoteStream);
+        remoteAnalyserSource = remoteAnalyser ? remoteAnalyser.__source : null;
+        remoteAnalyserStream = remoteStream;
+        remotePeakPct = 0;
+      }
     } catch (e) {}
   }
 
@@ -1031,7 +1048,6 @@ struct WebView: UIViewRepresentable {
     var filled = Math.round(clamp(pct, 0, 100) / 10);
     return '█'.repeat(filled) + '░'.repeat(10 - filled);
   }
-  var remotePeakPct = 0, remotePeakAt = 0;
   function renderHud() {
     if (!els.hudBody || !settings.hud) return;
     refreshAnalysers();
