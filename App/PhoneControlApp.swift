@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-oversample).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-oversample';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -407,6 +407,7 @@ struct WebView: UIViewRepresentable {
         curve[ci] = Math.max(-1, Math.min(1, cx));
       }
       shaper.curve = curve;
+      shaper.oversample = '4x';
       gate.connect(comp); comp.connect(gain); gain.connect(shaper); shaper.connect(dest);
       var processedTrack = dest.stream.getAudioTracks()[0];
       if (!processedTrack) throw new Error('processed track unavailable');
