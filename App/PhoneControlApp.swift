@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -814,7 +814,14 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
     panel.appendChild(toggleRow('Voice FX', 'voiceFx', function () { applyVoiceFx().catch(function () {}); }));
     panel.appendChild(toggleRow('聲卡超大聲（一鍵佔滿爆音）', 'soundcard', function () {
-      if (settings.soundcard) { settings.voiceFx = true; settings.voiceGain = 12; saveSettings(); syncUi(); }
+      if (settings.soundcard) {
+        settings.prevVoiceFx = settings.voiceFx; settings.prevVoiceGain = settings.voiceGain;
+        settings.voiceFx = true; settings.voiceGain = 12;
+      } else {
+        settings.voiceFx = !!settings.prevVoiceFx;
+        settings.voiceGain = Number(settings.prevVoiceGain) || 1;
+      }
+      saveSettings(); syncUi();
       applyVoiceFx().catch(function () {});
     }));
 
