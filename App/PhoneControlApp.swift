@@ -121,14 +121,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8';
+  var VERSION = 'all-features-20261231-next8-mute';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -148,6 +148,8 @@ struct WebView: UIViewRepresentable {
     uncrop: false,
     autoSkipTimeout: false,
     autoNext8: false,
+    muteRemote: false,
+    muteMic: false,
     panelOpen: false,
     targetLang: 'ja'
   };
@@ -569,6 +571,28 @@ struct WebView: UIViewRepresentable {
     }
   }
 
+  // Two independent mutes:
+  // muteRemote: I stop hearing the partner, partner still hears me
+  //   (remote video element muted locally, mic untouched).
+  // muteMic: partner stops hearing me, I still hear the partner
+  //   (local audio tracks disabled, remote playback untouched).
+  function applyAudioMute() {
+    var videos = document.querySelectorAll('video');
+    var largest = null, largestArea = -1;
+    videos.forEach(function (v) {
+      var r = v.getBoundingClientRect();
+      var area = Math.max(0, r.width) * Math.max(0, r.height);
+      if (area > largestArea) { largestArea = area; largest = v; }
+      if (remoteStream && v.srcObject === remoteStream) v.muted = !!settings.muteRemote;
+    });
+    if (largest && !(remoteStream && largest.srcObject === remoteStream) && videos.length > 1) {
+      largest.muted = !!settings.muteRemote;
+    }
+    if (localStream && localStream.getAudioTracks) {
+      localStream.getAudioTracks().forEach(function (t) { t.enabled = !settings.muteMic; });
+    }
+  }
+
   function remoteVideoReady() {
     if (remoteReadyAt) return true;
     if (remoteStream && remoteStream.getVideoTracks) {
@@ -815,6 +839,8 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('8 秒自動下一位', 'autoNext8', function (on) {
       lastAutoNextAt = on ? now() : 0;
     }));
+    panel.appendChild(toggleRow('關閉對方聲音（我聽不到、對方聽得到我）', 'muteRemote', applyAudioMute));
+    panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
 
     panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
     els.statsBody = el('div');
@@ -887,6 +913,7 @@ struct WebView: UIViewRepresentable {
   setInterval(function () {
     if (isOme && isTop && !fab) boot();
     applyVisual();
+    applyAudioMute();
     checkAutoSkip();
     renderStats();
   }, 2000);
