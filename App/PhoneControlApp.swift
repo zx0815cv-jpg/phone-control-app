@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-noagc-remotetouchless).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-noagc-remotetouchless';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -290,6 +290,7 @@ struct WebView: UIViewRepresentable {
         try {
           if (constraints && constraints.audio) {
             var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
+            audio.noiseSuppression = false; audio.autoGainControl = false;
             constraints = Object.assign({}, constraints, { audio: audio });
           }
         } catch (e) {}
@@ -669,7 +670,6 @@ struct WebView: UIViewRepresentable {
   }
 
   // Two independent mutes:
-  // muteRemote: I stop hearing the partner, partner still hears me
   //   (remote video element muted locally, mic untouched).
   // muteMic: partner stops hearing me, I still hear the partner
   //   (local audio tracks disabled, remote playback untouched).
@@ -919,13 +919,6 @@ struct WebView: UIViewRepresentable {
     gainRow.appendChild(gain);
     panel.appendChild(gainRow);
 
-    var gateRow = el('div', null, rowStyle);
-    gateRow.appendChild(el('span', 'Noise gate 門檻'));
-    var gate = document.createElement('input');
-    gate.type = 'range'; gate.min = '0'; gate.max = '0.08'; gate.step = '0.005'; gate.value = settings.gate;
-    gate.addEventListener('input', function () { settings.gate = Number(gate.value); saveSettings(); });
-    gateRow.appendChild(gate);
-    panel.appendChild(gateRow);
     els.fxStatus = el('div', '', 'color:#ffb3b3;min-height:18px;padding:4px 0;');
     panel.appendChild(els.fxStatus);
 
