@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-agc-remotevolctl';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -156,6 +156,7 @@ struct WebView: UIViewRepresentable {
     autoSkipTimeout: false,
     autoNext8: false,
     muteRemote: false,
+    remoteVolume: 1,
     muteMic: false,
     gestureNext: false,
     panelOpen: false,
@@ -693,10 +694,10 @@ struct WebView: UIViewRepresentable {
       var r = v.getBoundingClientRect();
       var area = Math.max(0, r.width) * Math.max(0, r.height);
       if (area > largestArea) { largestArea = area; largest = v; }
-      if (remoteStream && v.srcObject === remoteStream) v.muted = !!settings.muteRemote;
+      if (remoteStream && v.srcObject === remoteStream) { v.muted = !!settings.muteRemote; v.volume = clamp(Number(settings.remoteVolume)||1,0,1); }
     });
     if (largest && !(remoteStream && largest.srcObject === remoteStream) && videos.length > 1) {
-      largest.muted = !!settings.muteRemote;
+      largest.muted = !!settings.muteRemote; largest.volume = clamp(Number(settings.remoteVolume)||1,0,1);
     }
     if (localStream && localStream.getAudioTracks) {
       localStream.getAudioTracks().forEach(function (t) { t.enabled = !settings.muteMic; });
@@ -1040,6 +1041,17 @@ struct WebView: UIViewRepresentable {
       lastAutoNextAt = on ? now() : 0;
     }));
     panel.appendChild(toggleRow('關閉對方聲音（我聽不到、對方聽得到我）', 'muteRemote', applyAudioMute));
+    var remoteVolRow = document.createElement('div');
+    remoteVolRow.textContent = '對方音量（往左調小）';
+    var remoteVol = document.createElement('input');
+    remoteVol.type = 'range'; remoteVol.min = '0'; remoteVol.max = '1'; remoteVol.step = '0.05';
+    remoteVol.value = String(settings.remoteVolume == null ? 1 : settings.remoteVolume);
+    remoteVol.style.width = '100%';
+    remoteVol.addEventListener('input', function () {
+      settings.remoteVolume = Number(remoteVol.value); saveSettings(); applyAudioMute();
+    });
+    remoteVolRow.appendChild(remoteVol);
+    panel.appendChild(remoteVolRow);
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
     panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
       gesturePrev = null; gestureHits = 0;
