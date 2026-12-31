@@ -122,14 +122,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-naturalvoice).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-naturalvoice';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -140,7 +140,7 @@ struct WebView: UIViewRepresentable {
   var defaults = {
     hud: true,
     voiceFx: false,
-    voicePreset: 'Flat',
+    voicePreset: 'Natural',
     voiceGain: 1,
     gate: 0.015,
     dark: false,
@@ -161,6 +161,10 @@ struct WebView: UIViewRepresentable {
     if (saved && typeof saved === 'object') settings = Object.assign({}, defaults, saved);
   } catch (e) {}
   settings.panelOpen = false;
+  if (!settings.naturalVoiceV1) {
+    settings.voicePreset = 'Natural';
+    settings.naturalVoiceV1 = true;
+  }
 
   var stats = { sessions: 0, totalSeconds: 0 };
   try {
@@ -350,6 +354,7 @@ struct WebView: UIViewRepresentable {
     if (name === 'Deep') return { low: 7, mid: -2, high: -5, midFreq: 400 };
     if (name === 'Radio') return { low: -9, mid: 6, high: 2, midFreq: 1400 };
     if (name === 'Clear') return { low: -3, mid: 3, high: 6, midFreq: 3000 };
+    if (name === 'Natural') return { low: -1, mid: 1.5, high: 2, midFreq: 2800 };
     return { low: 0, mid: 0, high: 0, midFreq: 1000 };
   }
 
@@ -400,8 +405,8 @@ struct WebView: UIViewRepresentable {
       var mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = p.midFreq; mid.Q.value = 0.9; mid.gain.value = p.mid;
       var high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 5000; high.gain.value = p.high;
       var comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -18; comp.knee.value = 18; comp.ratio.value = 6;
-      comp.attack.value = 0.004; comp.release.value = 0.18;
+      comp.threshold.value = -24; comp.knee.value = 24; comp.ratio.value = 2.5;
+      comp.attack.value = 0.01; comp.release.value = 0.25;
       var gain = ctx.createGain(); gain.gain.value = clamp(Number(settings.voiceGain) || 1, 0, 2);
       var dest = ctx.createMediaStreamDestination();
       source.connect(gateAnalyser);
@@ -413,8 +418,8 @@ struct WebView: UIViewRepresentable {
       var gateTimer = setInterval(function () {
         try {
           var lv = levelOf(gateAnalyser);
-          var target = (lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.08;
-          gate.gain.setTargetAtTime(target, ctx.currentTime, 0.03);
+          var target = (lv.rms || 0) >= (Number(settings.gate) || 0) ? 1 : 0.4;
+          gate.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
         } catch (e) {}
       }, 60);
       fx = {
@@ -814,7 +819,7 @@ struct WebView: UIViewRepresentable {
     var presetRow = el('div', null, rowStyle);
     presetRow.appendChild(el('span', 'Voice FX 預設'));
     var preset = document.createElement('select');
-    ['Flat', 'Deep', 'Radio', 'Clear'].forEach(function (name) {
+    ['Natural', 'Flat', 'Deep', 'Radio', 'Clear'].forEach(function (name) {
       var o = el('option', name); o.value = name; preset.appendChild(o);
     });
     preset.value = settings.voicePreset;
