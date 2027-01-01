@@ -1,0 +1,129 @@
+name: Decompile Flutter iOS (blutter-ios)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/decompile-flutter-ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decompile-flutter-ios
+  cancel-in-progress: false
+
+jobs:
+  decompile:
+    # blutter-ios is built/tested on macOS arm64; upstream worawit/blutter
+    # only supports Android libapp.so (ELF), iOS Mach-O is TODO there.
+    # Mac-XK/blutter-ios is the Mach-O fork (App.framework + Flutter.framework).
+    runs-on: macos-14
+    timeout-minutes: 180
+    steps:
+      - name: Show runner
+        run: |
+          uname -a
+          sw_vers
+          python3 --version
+          xcodebuild -version || true
+
+      - name: Install build dependencies
+        run: |
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list capstone >/dev/null 2>&1 || brew install capstone
+          python3 -m pip install --break-system-packages requests pyelftools || python3 -m pip install requests pyelftools
+
+      - name: Clone blutter-ios (Mach-O fork of worawit/blutter)
+        run: |
+          git clone --depth 1 https://github.com/Mac-XK/blutter-ios.git blutter
+          git -C blutter log -1 --oneline
+          ls -la blutter
+
+      - name: Download public IPA
+        run: |
+          curl -L --fail --retry 5 --retry-delay 5 -o app-release.ipa https://download.6floor.top/app-release.ipa
+          ls -lh app-release.ipa
+          file app-release.ipa
+          shasum -a 256 app-release.ipa | tee ipa-sha256.txt
+
+      - name: Extract App.framework/App and Flutter.framework/Flutter
+        run: |
+          mkdir -p extracted input
+          unzip -q app-release.ipa -d extracted
+          APP_BIN=$(find extracted -path '*App.framework/App' -type f | head -n 1)
+          FLUTTER_BIN=$(find extracted -path '*Flutter.framework/Flutter' -type f | head -n 1)
+          echo "APP_BIN=$APP_BIN"
+          echo "FLUTTER_BIN=$FLUTTER_BIN"
+          test -n "$APP_BIN"
+          test -n "$FLUTTER_BIN"
+          cp "$APP_BIN" input/App
+          cp "$FLUTTER_BIN" input/Flutter
+          ls -lh input/
+          file input/App input/Flutter | tee macho-info.txt
+          lipo -info input/App input/Flutter | tee -a macho-info.txt || true
+          otool -hv input/App | tee -a macho-info.txt || true
+          otool -hv input/Flutter | tee -a macho-info.txt || true
+
+      - name: Run blutter-ios decompiler
+        id: blutter
+        run: |
+          set +e
+          python3 blutter/blutter.py input output 2>&1 | tee decompile-log.txt
+          STATUS=${PIPESTATUS[0]}
+          echo "blutter exit status: $STATUS" | tee -a decompile-log.txt
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          echo "--- output tree ---"
+          find output -type f 2>/dev/null | sort | head -n 200
+          du -sh output 2>/dev/null || true
+          exit 0
+
+      - name: Assemble TXT output
+        if: always()
+        run: |
+          mkdir -p artifact
+          {
+            echo "Flutter iOS Dart AOT decompile (blutter-ios, Mach-O)"
+            echo "IPA: https://download.6floor.top/app-release.ipa"
+            cat ipa-sha256.txt 2>/dev/null || true
+            echo
+            echo "===== Mach-O info ====="
+            cat macho-info.txt 2>/dev/null || true
+            echo
+            echo "===== blutter log ====="
+            cat decompile-log.txt 2>/dev/null || true
+          } > artifact/decompiled.txt
+          if [ -d output ] && [ -n "$(find output -type f -print -quit)" ]; then
+            find output -type f | sort | while IFS= read -r f; do
+              echo >> artifact/decompiled.txt
+              echo "===== $f =====" >> artifact/decompiled.txt
+              cat "$f" >> artifact/decompiled.txt 2>/dev/null || echo "(binary/unreadable: $f)" >> artifact/decompiled.txt
+            done
+            cp -R output artifact/output
+          else
+            echo >> artifact/decompiled.txt
+            echo "===== FALLBACK: strings of App (blutter produced no output) =====" >> artifact/decompiled.txt
+            strings -a input/App >> artifact/decompiled.txt || true
+          fi
+          cp decompile-log.txt artifact/decompile-log.txt 2>/dev/null || true
+          ls -lhR artifact | head -n 100
+          wc -l artifact/decompiled.txt
+          head -n 100 artifact/decompiled.txt
+
+      - name: Upload decompiled TXT artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-ios-decompiled-txt
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Fail if blutter failed or produced nothing
+        if: always()
+        run: |
+          STATUS='${{ steps.blutter.outputs.status }}'
+          echo "blutter status=$STATUS"
+          test "$STATUS" = "0"
+          test -n "$(find output -type f -print -quit 2>/dev/null)"
