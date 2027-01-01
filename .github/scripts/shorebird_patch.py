@@ -13,9 +13,9 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
 s=s.replace("os_name != 'ios'",'True')
 s=s.replace("'clone', '-b', info.version,","'clone',")
 marker='# delete some unnecessary files'
-ins=("    subprocess.run([GIT_CMD,'fetch','--depth','1','origin','"+BASE+"'],cwd=clonedir,check=True)\n"
-     "    subprocess.run([GIT_CMD,'checkout','FETCH_HEAD'],cwd=clonedir,check=True)\n"
-     "    subprocess.run([GIT_CMD,'apply',os.path.join(SCRIPT_DIR,'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n")
+ins=("subprocess.run([GIT_CMD,'fetch','--depth','1','origin','"+BASE+"'],cwd=clonedir,check=True)\n"
+     "        subprocess.run([GIT_CMD,'checkout','FETCH_HEAD'],cwd=clonedir,check=True)\n"
+     "        subprocess.run([GIT_CMD,'apply',os.path.join(SCRIPT_DIR,'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n")
 assert marker in s, 'marker missing'
 s=s.replace(marker,ins+marker,1)
 p.write_text(s)
