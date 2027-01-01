@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60-autonextsec).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60-autonextsec';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -172,7 +172,7 @@ struct WebView: UIViewRepresentable {
     unmirror: false,
     uncrop: false,
     autoSkipTimeout: false,
-    autoNext8: false,
+    autoNext8: false, autoNextSec: 8,
     muteRemote: false,
     muteMic: false,
     gestureNext: false,
@@ -917,7 +917,7 @@ struct WebView: UIViewRepresentable {
   function checkAutoNext8() {
     if (!settings.autoNext8) { lastAutoNextAt = 0; return; }
     if (!lastAutoNextAt) { lastAutoNextAt = now(); return; }
-    if (now() - lastAutoNextAt >= 8000) {
+    if (now() - lastAutoNextAt >= Math.min(3600, Math.max(1, Number(settings.autoNextSec) || 8)) * 1000) {
       lastAutoNextAt = now();
       goNext();
     }
@@ -1328,10 +1328,10 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('連線逾時 30 秒自動跳', 'autoSkipTimeout', function (on) {
       noRemoteSince = on ? now() : 0;
     }));
-    panel.appendChild(toggleRow('每 8 秒自己點下一位', 'autoNext8', function (on) {
+    panel.appendChild(toggleRow('自動換人開關', 'autoNext8', function (on) {
       lastAutoNextAt = on ? now() : 0;
     }));
-    panel.appendChild(toggleRow('關閉對方講話（我聽不到對方、對方聽得到我）', 'muteRemote', applyAudioMute));
+    var autoNextSecRow = el('div', null, rowStyle); autoNextSecRow.appendChild(el('span', '每幾秒換人')); var autoNextSecInput = document.createElement('input'); autoNextSecInput.type = 'number'; autoNextSecInput.min = '1'; autoNextSecInput.max = '3600'; autoNextSecInput.step = 'any'; autoNextSecInput.inputMode = 'decimal'; autoNextSecInput.value = settings.autoNextSec || 8; autoNextSecInput.style.cssText = 'width:90px;padding:8px;border-radius:8px;font-size:16px;'; function saveAutoNextSec() { var sec = Number(autoNextSecInput.value); if (!isFinite(sec) || sec <= 0) return; settings.autoNextSec = Math.min(3600, Math.max(1, sec)); saveSettings(); if (settings.autoNext8) lastAutoNextAt = now(); } autoNextSecInput.addEventListener('input', saveAutoNextSec); autoNextSecInput.addEventListener('change', function () { saveAutoNextSec(); autoNextSecInput.value = settings.autoNextSec || 8; }); autoNextSecRow.appendChild(autoNextSecInput); autoNextSecRow.appendChild(el('span', '秒')); panel.appendChild(autoNextSecRow); panel.appendChild(toggleRow('關閉對方講話（我聽不到對方、對方聽得到我）', 'muteRemote', applyAudioMute));
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
     panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
       gesturePrev = null; gestureHits = 0; gestureVideoEl = null; gestureStatusText = '';
@@ -1469,7 +1469,7 @@ struct WebView: UIViewRepresentable {
   }, 2000);
   setInterval(renderStats, 250);
   setInterval(renderLoudMeter, 250);
-  setInterval(checkAutoNext8, 500);
+  setInterval(checkAutoNext8, 250);
   var lastTalkAt = 0;
   setInterval(function () {
     if (!settings.autoTalk || !settings.talkText) return;
