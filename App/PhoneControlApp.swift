@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import UIKit
 import AVFoundation
+import UniformTypeIdentifiers
 
 @main
 struct PhoneControlApp: App {
@@ -123,6 +124,7 @@ struct WebView: UIViewRepresentable {
         config.userContentController.addUserScript(allFeaturesScript)
         config.userContentController.add(context.coordinator, name: "omeSpeak")
         config.userContentController.add(context.coordinator, name: "omeStats")
+        config.userContentController.add(context.coordinator, name: "omeStatsFile")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -140,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -231,6 +233,109 @@ struct WebView: UIViewRepresentable {
   // Write the migrated max back immediately so legacy localStorage values
   // land in native storage even if no new session happens this launch.
   saveStats(false);
+
+  // Local record file: export/import stats as a JSON file the user keeps
+  // on-device (Files app / share sheet). No cloud. Import merges by max
+  // per field so an older file can never shrink the lifetime counters.
+  var statsFileStatusText = '';
+  function setStatsFileStatus(text) {
+    statsFileStatusText = text;
+    try { if (els && els.statsFileStatus) els.statsFileStatus.textContent = text; } catch (e) {}
+  }
+  window.__omeStatsFileStatus = function (text) { setStatsFileStatus(String(text || '')); };
+  function currentSessionSeconds() {
+    return sessionStartedAt ? Math.max(0, (now() - sessionStartedAt) / 1000) : 0;
+  }
+  function exportStatsFile() {
+    var payload = {
+      app: 'OmeTV',
+      type: 'ome-stats',
+      sessions: stats.sessions,
+      totalSeconds: Math.round((stats.totalSeconds + currentSessionSeconds()) * 1000) / 1000,
+      exportedAt: new Date().toISOString(),
+      version: VERSION
+    };
+    var content = JSON.stringify(payload, null, 2);
+    var stamp = payload.exportedAt.replace(/[:.]/g, '-');
+    var filename = 'ome-stats-' + stamp + '.json';
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeStatsFile) {
+        window.webkit.messageHandlers.omeStatsFile.postMessage({
+          action: 'export', filename: filename, content: content
+        });
+        setStatsFileStatus('匯出紀錄檔：開啟分享／存到檔案…（Session ' + payload.sessions + '）');
+        return;
+      }
+    } catch (e) {}
+    // Fallback outside the app wrapper: plain browser download.
+    try {
+      var blob = new Blob([content], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      setStatsFileStatus('匯出紀錄檔：已下載 ' + filename + '（Session ' + payload.sessions + '）');
+    } catch (e) {
+      setStatsFileStatus('匯出紀錄檔失敗：' + (e && e.message ? e.message : String(e)));
+    }
+  }
+  window.__omeImportStatsFile = function (text, errorText) {
+    if (errorText) { setStatsFileStatus('匯入紀錄檔失敗：' + errorText); return; }
+    var data;
+    try { data = JSON.parse(String(text || '')); }
+    catch (e) { setStatsFileStatus('匯入紀錄檔失敗：不是有效的 JSON 紀錄檔'); return; }
+    if (!data || typeof data !== 'object') {
+      setStatsFileStatus('匯入紀錄檔失敗：檔案內容不正確'); return;
+    }
+    var inSessions = Number(data.sessions);
+    var inTotal = Number(data.totalSeconds);
+    if (!isFinite(inSessions) || !isFinite(inTotal) || inSessions < 0 || inTotal < 0) {
+      setStatsFileStatus('匯入紀錄檔失敗：找不到 sessions／totalSeconds'); return;
+    }
+    var beforeSessions = stats.sessions;
+    var current = currentSessionSeconds();
+    var beforeTotal = stats.totalSeconds + current;
+    stats.sessions = Math.max(stats.sessions, Math.floor(inSessions));
+    // Keep the in-progress session timing intact: store the merged total
+    // minus the current session's elapsed part as the base.
+    stats.totalSeconds = Math.max(0, Math.max(beforeTotal, inTotal) - current);
+    saveStats(false);
+    renderStats();
+    setStatsFileStatus('匯入紀錄檔完成：Session ' + beforeSessions + ' → ' + stats.sessions +
+      '，累計 ' + fmtTime(beforeTotal) + ' → ' + fmtTime(stats.totalSeconds + current) +
+      '（取最大值合併，已寫回本機）');
+  };
+  function importStatsFile() {
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeStatsFile) {
+        window.webkit.messageHandlers.omeStatsFile.postMessage({ action: 'import' });
+        setStatsFileStatus('匯入紀錄檔：選擇紀錄檔…');
+        return;
+      }
+    } catch (e) {}
+    // Fallback outside the app wrapper: browser file picker.
+    try {
+      var input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json,text/plain';
+      input.style.display = 'none';
+      input.addEventListener('change', function () {
+        var file = input.files && input.files[0];
+        if (!file) { setStatsFileStatus('匯入紀錄檔：已取消'); return; }
+        var reader = new FileReader();
+        reader.onload = function () { window.__omeImportStatsFile(String(reader.result || ''), null); };
+        reader.onerror = function () { window.__omeImportStatsFile(null, '讀檔失敗'); };
+        reader.readAsText(file);
+      });
+      document.body.appendChild(input);
+      input.click();
+    } catch (e) {
+      setStatsFileStatus('匯入紀錄檔失敗：' + (e && e.message ? e.message : String(e)));
+    }
+  }
+
   function now() { return Date.now(); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function fmtTime(sec) {
@@ -1218,6 +1323,14 @@ struct WebView: UIViewRepresentable {
       saveStats(true); renderStats();
     });
     panel.appendChild(clearBtn);
+    var exportBtn = el('button', '匯出紀錄檔', btnStyle);
+    exportBtn.addEventListener('click', exportStatsFile);
+    panel.appendChild(exportBtn);
+    var importBtn = el('button', '匯入紀錄檔', btnStyle);
+    importBtn.addEventListener('click', importStatsFile);
+    panel.appendChild(importBtn);
+    els.statsFileStatus = el('div', statsFileStatusText, 'color:#9fd0ff;min-height:18px;padding:2px 0 6px;white-space:pre-line;');
+    panel.appendChild(els.statsFileStatus);
 
     document.body.appendChild(panel);
     syncUi();
@@ -1330,13 +1443,14 @@ struct WebView: UIViewRepresentable {
 })();
 """#
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
         static let statsSessionsKey = "omeAllFeatures.stats.sessions"
         static let statsTotalSecondsKey = "omeAllFeatures.stats.totalSeconds"
         private let synthesizer = AVSpeechSynthesizer()
         private let store: WebViewStore
         private var popupWebView: WKWebView?
         private weak var popupViewController: UIViewController?
+        private var documentPicker: UIDocumentPickerViewController?
 
         init(store: WebViewStore) {
             self.store = store
@@ -1361,6 +1475,17 @@ struct WebView: UIViewRepresentable {
                         defaults.set(max(defaults.double(forKey: Self.statsTotalSecondsKey), total),
                                      forKey: Self.statsTotalSecondsKey)
                     }
+                }
+                return
+            }
+            if message.name == "omeStatsFile" {
+                guard let body = message.body as? [String: Any],
+                      let action = body["action"] as? String else { return }
+                if action == "export" {
+                    exportStatsFile(filename: body["filename"] as? String,
+                                    content: body["content"] as? String)
+                } else if action == "import" {
+                    importStatsFile()
                 }
                 return
             }
@@ -1398,6 +1523,117 @@ struct WebView: UIViewRepresentable {
                 idleTimer = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
             }
+        }
+
+        // Local record file bridge: export writes the JSON JS built to a
+        // temp file and offers the share sheet (Save to Files etc.);
+        // import opens the document picker and hands the file text back
+        // to JS, which max-merges and writes UserDefaults/localStorage.
+        private func exportStatsFile(filename: String?, content: String?) {
+            guard let content = content, !content.isEmpty else {
+                statsFileStatus("匯出紀錄檔失敗：沒有內容")
+                return
+            }
+            let safeName = (filename ?? "ome-stats.json")
+                .components(separatedBy: CharacterSet(charactersIn: "/\\:"))
+                .joined(separator: "-")
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(safeName.isEmpty ? "ome-stats.json" : safeName)
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                statsFileStatus("匯出紀錄檔失敗：\(error.localizedDescription)")
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let presenter = Self.topViewController() else {
+                    self?.statsFileStatus("匯出紀錄檔失敗：找不到畫面呈現分享")
+                    return
+                }
+                let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                share.completionWithItemsHandler = { [weak self] _, completed, _, error in
+                    if let error = error {
+                        self?.statsFileStatus("匯出紀錄檔失敗：\(error.localizedDescription)")
+                    } else if completed {
+                        self?.statsFileStatus("匯出紀錄檔完成：\(url.lastPathComponent)（存到檔案／分享）")
+                    } else {
+                        self?.statsFileStatus("匯出紀錄檔：已取消")
+                    }
+                }
+                if let popover = share.popoverPresentationController {
+                    popover.sourceView = presenter.view
+                    popover.sourceRect = CGRect(x: presenter.view.bounds.midX,
+                                                y: presenter.view.bounds.midY,
+                                                width: 1, height: 1)
+                }
+                presenter.present(share, animated: true)
+            }
+        }
+
+        private func importStatsFile() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let presenter = Self.topViewController() else {
+                    self?.statsFileStatus("匯入紀錄檔失敗：找不到畫面呈現選檔")
+                    return
+                }
+                let picker = UIDocumentPickerViewController(
+                    forOpeningContentTypes: [.json, .text, .data], asCopy: true)
+                picker.delegate = self
+                picker.allowsMultipleSelection = false
+                self.documentPicker = picker
+                presenter.present(picker, animated: true)
+            }
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            documentPicker = nil
+            guard let url = urls.first else {
+                statsFileStatus("匯入紀錄檔：已取消")
+                return
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                evaluateStatsImport(text: text, error: nil)
+            } catch {
+                evaluateStatsImport(text: nil,
+                                    error: "讀檔失敗：\(error.localizedDescription)")
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            documentPicker = nil
+            statsFileStatus("匯入紀錄檔：已取消")
+        }
+
+        private func statsFileStatus(_ text: String) {
+            let arg = Self.jsStringLiteral(text)
+            DispatchQueue.main.async { [weak self] in
+                self?.store.webView?.evaluateJavaScript(
+                    "window.__omeStatsFileStatus && window.__omeStatsFileStatus(\(arg))",
+                    completionHandler: nil)
+            }
+        }
+
+        private func evaluateStatsImport(text: String?, error: String?) {
+            let textArg = text.map { Self.jsStringLiteral($0) } ?? "null"
+            let errorArg = error.map { Self.jsStringLiteral($0) } ?? "null"
+            DispatchQueue.main.async { [weak self] in
+                self?.store.webView?.evaluateJavaScript(
+                    "window.__omeImportStatsFile && window.__omeImportStatsFile(\(textArg), \(errorArg))",
+                    completionHandler: nil)
+            }
+        }
+
+        private static func jsStringLiteral(_ value: String) -> String {
+            if let data = try? JSONSerialization.data(withJSONObject: [value]),
+               let json = String(data: data, encoding: .utf8),
+               json.hasPrefix("["), json.hasSuffix("]") {
+                return String(json.dropFirst().dropLast())
+            }
+            return "\"\""
         }
 
         private static func wavData(samples: [Int16], sampleRate: Double) -> Data {
