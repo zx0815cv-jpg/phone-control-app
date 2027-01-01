@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directclean).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directclean';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -583,23 +583,11 @@ struct WebView: UIViewRepresentable {
   function mySoundcardGain() {
     return settings.voiceFx ? clamp(Number(settings.voiceGain) || 1, 1, 1000) : 1;
   }
-  // Strongest direct output, loud and clean (mic only): mic -> gain
-  // slider (up to 1000x) -> mix bus -> limiter (only prevents clipping,
-  // threshold -1dB ratio 20) -> out. No EQ, no compressor softening,
-  // no saturation. Soundcard OFF / gain 1 = straight pass-through.
-  function limiterActive() {
-    return !!settings.voiceFx && clamp(Number(settings.voiceGain) || 1, 1, 1000) > 1;
-  }
+  // Raw direct output (mic only): mic -> gain slider (up to 1000x)
+  // -> mix bus -> out. No EQ, no compressor, no limiter, no saturation.
+  // Soundcard OFF = original voice straight into the mix bus.
   function syncFxRouting() {
-    if (!fx || !fx.gain || !fx.limiter || !fx.dest) return;
-    var wantLimiter = limiterActive();
-    if (fx.limiterOn !== wantLimiter) {
-      try { fx.gain.disconnect(); } catch (e) {}
-      try { fx.limiter.disconnect(); } catch (e) {}
-      if (wantLimiter) { fx.gain.connect(fx.limiter); fx.limiter.connect(fx.dest); }
-      else { fx.gain.connect(fx.dest); }
-      fx.limiterOn = wantLimiter;
-    }
+    if (!fx || !fx.gain || !fx.dest) return;
     // Mic routing: direct gain path vs original-voice bypass.
     if (fx.micInput && fx.micGain && fx.pre) {
       var wantChain = !!settings.voiceFx;
@@ -612,7 +600,7 @@ struct WebView: UIViewRepresentable {
     }
     // Output meter tap follows the actual output node.
     if (fx.outAnalyser) {
-      try { (fx.limiterOn ? fx.limiter : fx.gain).connect(fx.outAnalyser); } catch (e) {}
+      try { fx.gain.connect(fx.outAnalyser); } catch (e) {}
     }
   }
 
@@ -633,26 +621,16 @@ struct WebView: UIViewRepresentable {
     micGain.gain.value = mySoundcardGain();
     var gain = ctx.createGain();         // master mix gain, always unity
     gain.gain.value = 1;
-    var limiter = ctx.createDynamicsCompressor(); // limiter only: anti-clipping
-    limiter.threshold.value = -1;
-    limiter.knee.value = 0;
-    limiter.ratio.value = 20;
-    limiter.attack.value = 0.001;
-    limiter.release.value = 0.1;
     micGain.connect(pre);
     var outAnalyser = ctx.createAnalyser(); // send-level meter tap only
     outAnalyser.fftSize = 2048;
     pre.connect(gain);
-    // Start bypassed unless my soundcard gain calls for the limiter.
-    var startLimiter = limiterActive();
-    if (startLimiter) { gain.connect(limiter); limiter.connect(dest); }
-    else { gain.connect(dest); }
+    gain.connect(dest); // raw direct out, nothing after the mix bus
     var processedTrack = dest.stream.getAudioTracks()[0];
     if (!processedTrack) throw new Error('virtual track unavailable');
     fx = {
-      dest: dest, comp: pre, pre: pre, gain: gain, micGain: micGain, limiter: limiter,
+      dest: dest, comp: pre, pre: pre, gain: gain, micGain: micGain,
       micInput: micInput, chainOn: null, outAnalyser: outAnalyser,
-      limiterOn: startLimiter,
       processedTrack: processedTrack,
       source: null, gate: null, gateAnalyser: null,
       originalTrack: null, micTrackId: null
@@ -803,7 +781,7 @@ struct WebView: UIViewRepresentable {
     // so re-enabling / auto-talk reuses the same track.
     var originalTrack = fx && fx.originalTrack;
     if (fx && fx.micGain) fx.micGain.gain.value = 1;
-    syncFxRouting(); // soundcard off => limiter bypassed, straight pass-through
+    syncFxRouting(); // soundcard off => original voice straight through
     renderFxStatus();
     if (!originalTrack) return Promise.resolve(true);
     var jobs = [];
@@ -1252,14 +1230,14 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(soundcardBtn);
 
     var gainRow = el('div', null, rowStyle);
-    gainRow.appendChild(el('span', '最強直輸出增益（大聲乾淨不破音，1=原音，最高1000倍；聲卡關閉時不生效）'));
+    gainRow.appendChild(el('span', '最強直輸出增益（直接大聲送出，1=原音，最高1000倍；聲卡關閉時不生效）'));
     var gain = document.createElement('input');
     gain.type = 'range'; gain.min = '1'; gain.max = '1000'; gain.step = '0.1';
     gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.micGain) fx.micGain.gain.value = mySoundcardGain();
-      syncFxRouting(); // gain back to 1 => limiter bypassed immediately
+      syncFxRouting();
       renderFxStatus(); // moving the slider never turns my soundcard on by itself
     });
     els.gainSlider = gain;
@@ -1401,8 +1379,8 @@ struct WebView: UIViewRepresentable {
     if (els.gainSlider) els.gainSlider.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
     if (els.soundcardBtn) {
       els.soundcardBtn.textContent = settings.soundcard
-        ? '最強直輸出（大聲乾淨不破音）：開（增益1000倍直送，點我關閉）'
-        : '最強直輸出（大聲乾淨不破音）：關（點我開啟）';
+        ? '最強直輸出：開（增益1000倍直接送出，點我關閉）'
+        : '最強直輸出：關（點我開啟）';
       els.soundcardBtn.style.background = settings.soundcard ? '#d32f2f' : '#333';
       els.soundcardBtn.style.color = '#fff';
     }
