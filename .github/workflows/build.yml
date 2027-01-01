@@ -1,30 +1,60 @@
 name: Build IPA
 on: [push, workflow_dispatch]
+env:
+  ACTIONS_STEP_DEBUG: 'true'
+  ACTIONS_RUNNER_DEBUG: 'true'
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Select latest Xcode compiler
+      - name: Select Xcode 26.6 compiler (fail on wrong version)
         run: |
+          set -x
+          sw_vers
           ls -d /Applications/Xcode*.app
-          LATEST_XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
-          echo "Selected Xcode: $LATEST_XCODE"
-          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          MACOS_VERSION="$(sw_vers -productVersion)"
+          case "$MACOS_VERSION" in
+            26.*) ;;
+            *) echo "::error::Wrong macOS version: $MACOS_VERSION (expected 26.x)"; exit 1 ;;
+          esac
+          XCODE_APP="$(ls -d /Applications/Xcode_26.6*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$XCODE_APP" ]; then
+            echo "::error::Xcode 26.6 not found on this runner; cancelling instead of building with a wrong compiler"
+            exit 1
+          fi
+          echo "Selected Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
+          XCODE_VERSION="$(xcodebuild -version | head -n 1)"
+          case "$XCODE_VERSION" in
+            "Xcode 26.6"*) ;;
+            *) echo "::error::Wrong Xcode version: $XCODE_VERSION (expected Xcode 26.6)"; exit 1 ;;
+          esac
           swift --version
           clang --version
       - run: brew install xcodegen && xcodegen generate
-      - run: |
-          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule DEAD_CODE_STRIPPING=YES STRIP_INSTALLED_PRODUCT=YES COPY_PHASE_STRIP=YES ENABLE_TESTABILITY=NO
+      - name: Build unsigned IPA (debug log)
+        run: |
+          set -x
+          set -o pipefail
+          xcodebuild build -project PhoneControl.xcodeproj -scheme PhoneControl -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PhoneControl.app Payload/
           zip -qry PhoneControl.ipa Payload
+          ls -lh PhoneControl.ipa
+          shasum -a 256 PhoneControl.ipa | tee PhoneControl.ipa.sha256
+          {
+            echo "## PhoneControl.ipa"
+            echo "- size: $(stat -f%z PhoneControl.ipa) bytes"
+            echo "- sha256: $(cut -d' ' -f1 PhoneControl.ipa.sha256)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build dylibs
         run: |
+          set -x
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework QuartzCore -framework CoreMedia -o PiPButton.dylib PiPButton.m
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics -o PrivacyGuard.dylib PrivacyGuard.m
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics PiPButton.m -o PiPButton.dylib
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit PrivacyGuard.m -o PrivacyGuard.dylib
           file PiPButton.dylib PrivacyGuard.dylib
           ls -lh PiPButton.dylib PrivacyGuard.dylib
       - uses: actions/upload-artifact@v4
@@ -33,11 +63,14 @@ jobs:
           path: PhoneControl.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: PiPButton-dylib
-          path: PiPButton.dylib
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+          name: dylibs
+          path: '*.dylib'
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: PrivacyGuard-dylib
-          path: PrivacyGuard.dylib
-          if-no-files-found: error
+          name: build-log
+          path: |
+            build.log
+            PhoneControl.ipa.sha256
+          if-no-files-found: ignore
