@@ -1,12 +1,20 @@
 name: PhoneControl
 options:
   bundleIdPrefix: com.zx0815cv
+packages:
+  WebRTC:
+    url: https://github.com/stasel/WebRTC
+    from: 124.0.0
 targets:
   PhoneControl:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
     sources: [App]
+    dependencies:
+      - package: WebRTC
+        product: WebRTC
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.zx0815cv.phonecontrol
       INFOPLIST_FILE: App/Info.plist
+      SWIFT_VERSION: "5.0"
