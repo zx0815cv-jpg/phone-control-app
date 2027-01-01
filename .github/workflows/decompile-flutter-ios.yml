@@ -19,8 +19,8 @@ jobs:
     # Android libapp.so (ELF); Mac-XK/blutter-ios is the Mach-O fork.
     # This IPA is Dart 3.12.2 Shorebird: separate Vm/Isolate snapshot
     # symbols instead of fused _kDartSnapshotData/Text, so patch the fork:
-    # extract reads Vm snapshot header, ElfHelper loads Isolate snapshot,
-    # and rename ElfHelper constants clashing with Dart header macros.
+    # extract reads Vm header, ElfHelper fills vm_* from Vm symbols and
+    # isolate_* from Isolate symbols, rename macro-clashing constants.
     runs-on: macos-26
     timeout-minutes: 180
     steps:
@@ -48,8 +48,19 @@ jobs:
           sed -i '' 's/_kDartSnapshotData/_kDartVmSnapshotData/g; s/_kDartSnapshotText/_kDartVmSnapshotInstructions/g' blutter/extract_dart_info.py
           sed -i '' 's/_kDartSnapshotData/_kDartIsolateSnapshotData/g; s/_kDartSnapshotText/_kDartIsolateSnapshotInstructions/g' blutter/blutter/src/ElfHelper.cpp
           sed -i '' 's/kVmSnapshot/kBlutterVmSnapshot/g; s/kIsolateSnapshot/kBlutterIsolateSnapshot/g' blutter/blutter/src/ElfHelper.cpp
-          grep -rn 'kBlutter.*Snapshot\|_kDart.*Snapshot' blutter/blutter/src blutter/extract_dart_info.py || true
-          sed -n '150,230p' blutter/blutter/src/ElfHelper.cpp
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('blutter/blutter/src/ElfHelper.cpp')
+          s = p.read_text()
+          s = s.replace('const uint8_t* snap_data = nullptr;', 'const uint8_t* snap_data = nullptr; const uint8_t* vm_data = nullptr; const uint8_t* vm_text = nullptr;')
+          s = s.replace('snap_text = resolve(base, segs, syms[i].n_value);', 'snap_text = resolve(base, segs, syms[i].n_value); else if (strcmp(name, "_kDartVmSnapshotData") == 0) vm_data = resolve(base, segs, syms[i].n_value); else if (strcmp(name, "_kDartVmSnapshotInstructions") == 0) vm_text = resolve(base, segs, syms[i].n_value);')
+          s = s.replace('.vm_snapshot_data = snap_data,', '.vm_snapshot_data = vm_data ? vm_data : snap_data,')
+          s = s.replace('.vm_snapshot_instructions = snap_text,', '.vm_snapshot_instructions = vm_text ? vm_text : snap_text,')
+          p.write_text(s)
+          print('patched ElfHelper vm/isolate')
+          PY
+          grep -n 'vm_data\|vm_text\|_kDart.*Snapshot' blutter/blutter/src/ElfHelper.cpp | head -n 40
+          sed -n '180,215p' blutter/blutter/src/ElfHelper.cpp
 
       - name: Download public IPA
         run: |
