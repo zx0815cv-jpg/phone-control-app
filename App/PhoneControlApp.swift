@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60-autonextsec).
+    // 版本標示（與注入腳本同步）：中文統計・最高畫質・快速切人・換人秒數可調).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60-autonextsec';
+  var VERSION = '中文統計・最高畫質・快速切人・換人秒數可調';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -1205,7 +1205,7 @@ struct WebView: UIViewRepresentable {
     panel.id = 'ome-af-panel';
 
     var header = el('div', null, 'display:flex;justify-content:space-between;align-items:center;');
-    header.appendChild(el('strong', 'OmeTV 功能 ' + VERSION));
+    header.appendChild(el('strong', '功能｜' + VERSION));
     var close = el('button', '關閉', btnStyle);
     close.addEventListener('click', function () { settings.panelOpen = false; saveSettings(); syncUi(); });
     header.appendChild(close);
