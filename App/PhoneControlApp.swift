@@ -71,7 +71,7 @@ final class WebViewStore: ObservableObject {
           return 'swiped';
         })();
         """
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+        webView?.evaluateJavaScript("window.__omeAfNext ? window.__omeAfNext() : " + js, completionHandler: nil)
     }
 
 }
@@ -877,7 +877,7 @@ struct WebView: UIViewRepresentable {
   // Next person: click the page's next/skip button when one exists, otherwise
   // fall back to the left-swipe touch sequence from the earlier working
   // build23 wrapper (ome.tv mobile switches partner on swipe).
-  function swipeNext() {
+  var learnedNext = null, learnNextUntil = 0, nextSockets = []; function learnableNextData(data) { if (typeof data !== 'string' || !data || data.length > 2000) return false; var s = data.toLowerCase(); if (s.indexOf('sdp') !== -1 || s.indexOf('candidate') !== -1 || s.indexOf('ice') !== -1) return false; return now() < learnNextUntil || /(next|skip|stop|disconnect|leave|下一)/.test(s); } function rememberNextSocket(ws) { try { if (!ws || nextSockets.indexOf(ws) !== -1) return; nextSockets.push(ws); var origSend = ws.send; ws.send = function (data) { try { if (learnableNextData(data)) learnedNext = { kind: 'ws', socket: ws, data: data, at: now() }; } catch (e) {} return origSend.apply(ws, arguments); }; } catch (e) {} } try { var OrigWS = window.WebSocket; if (OrigWS && !OrigWS.__omeNextLearnWrapped) { var WrappedWS = function () { var ws = Reflect.construct(OrigWS, arguments, WrappedWS); rememberNextSocket(ws); return ws; }; WrappedWS.prototype = OrigWS.prototype; Object.setPrototypeOf(WrappedWS, OrigWS); WrappedWS.__omeNextLearnWrapped = true; window.WebSocket = WrappedWS; } } catch (e) {} try { if (window.fetch && !window.fetch.__omeNextLearnWrapped) { var origFetch = window.fetch.bind(window); var wrappedFetch = function (input, init) { try { var body = init && init.body; var method = ((init && init.method) || 'GET').toUpperCase(); if (method !== 'GET' && learnableNextData(body)) learnedNext = { kind: 'fetch', input: input, init: init, at: now() }; } catch (e) {} return origFetch(input, init); }; wrappedFetch.__omeNextLearnWrapped = true; window.fetch = wrappedFetch; } } catch (e) {} function nextMarker() { return stats.sessions + '|' + sessionStartedAt + '|' + remoteReadyAt + '|' + pcs.length + '|' + pcs.map(function (p) { return p.connectionState; }).join(','); } function tryLearnedNext() { try { if (!learnedNext) return false; if (learnedNext.kind === 'ws') { var ws = learnedNext.socket; if (!ws || ws.readyState !== 1) return false; ws.send(learnedNext.data); return true; } if (learnedNext.kind === 'fetch') { window.fetch(learnedNext.input, learnedNext.init).catch(function () {}); return true; } } catch (e) {} return false; } function swipeNext() {
     var x1 = window.innerWidth * 0.8, x2 = window.innerWidth * 0.2;
     var y = window.innerHeight * 0.5;
     var target = document.elementFromPoint(window.innerWidth * 0.5, y) || document.body;
@@ -904,8 +904,8 @@ struct WebView: UIViewRepresentable {
     } catch (e) { return false; }
   }
 
-  function goNext() {
-    var btn = findNextButton();
+  function goNext() { var marker = nextMarker(); if (tryLearnedNext()) { setTimeout(function () { if (nextMarker() === marker) goNextFallback(); }, 2500); return 'learned-command'; } return goNextFallback(); } function goNextFallback() {
+    learnNextUntil = now() + 1500; var btn = findNextButton();
     if (btn) {
       try { btn.click(); return 'clicked'; } catch (e) {}
     }
@@ -2689,7 +2689,7 @@ enum PictureInPictureStack {
         setLabel('子母失敗' + (err && err.message ? '：' + err.message : ''));
         return false;
       }
-      function exitPiP() {
+      function exitPiP() { drawing = false; try { if (pipWorker) { pipWorker.terminate(); pipWorker = null; } } catch (e) {}
         try {
           if (document.pictureInPictureElement) document.exitPictureInPicture();
           else if (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture')
@@ -2701,7 +2701,7 @@ enum PictureInPictureStack {
         return !!document.pictureInPictureElement ||
           (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture');
       }
-      function localVideo() { var ids = {}; pcs.forEach(function (pc) { try { pc.getSenders().forEach(function (s) { if (s.track && s.track.kind === 'video') ids[s.track.id] = true; }); } catch (e) {} }); var found = null; document.querySelectorAll('video').forEach(function (v) { var so = v.srcObject; if (!found && so && so.getVideoTracks && so.getVideoTracks().some(function (t) { return ids[t.id]; })) found = v; }); return found; }       function drawCover(g, video, x, y, w, h) { if (!video || !video.videoWidth) return; var scale = Math.max(w / video.videoWidth, h / video.videoHeight); var dw = video.videoWidth * scale, dh = video.videoHeight * scale; g.drawImage(video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }       var canvas = null, hiddenVideo = null, drawing = false;       function drawLoop() { if (!drawing) return; var g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, canvas.width, canvas.height); drawCover(g, remoteVideo(), 0, 0, canvas.width, canvas.height); if (mode === 'both') { var lw = Math.round(canvas.width * 0.3), lh = Math.round(lw * 4 / 3); var lx = canvas.width - lw - 16, ly = canvas.height - lh - 16; g.save(); g.beginPath(); g.rect(lx, ly, lw, lh); g.clip(); drawCover(g, localVideo(), lx, ly, lw, lh); g.restore(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(lx, ly, lw, lh); } requestAnimationFrame(drawLoop); }       function enterPiPComposite() { if (mode === 'remote') return enterPiPElement(remoteVideo()); try { if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 720; canvas.height = 1280; } if (!hiddenVideo) { hiddenVideo = document.createElement('video'); hiddenVideo.muted = true; hiddenVideo.playsInline = true; hiddenVideo.style.cssText = 'position:fixed;right:8px;bottom:8px;width:90px;height:160px;opacity:0.01;pointer-events:none;z-index:2147483645;'; document.body.appendChild(hiddenVideo); } if (!canvas.captureStream) { setLabel('不支援合成，改只看對面'); return enterPiPElement(remoteVideo()); } drawing = true; drawLoop(); if (!hiddenVideo.srcObject) hiddenVideo.srcObject = canvas.captureStream(30); var p = hiddenVideo.play(); var start = function () { enterPiPElement(hiddenVideo); }; if (p && p.then) p.then(start).catch(start); else start(); } catch (e) { setLabel('合成子母失敗，改只看對面'); return enterPiPElement(remoteVideo()); } }       function togglePiP() {
+      function localVideo() { var ids = {}; pcs.forEach(function (pc) { try { pc.getSenders().forEach(function (s) { if (s.track && s.track.kind === 'video') ids[s.track.id] = true; }); } catch (e) {} }); var found = null; document.querySelectorAll('video').forEach(function (v) { var so = v.srcObject; if (!found && so && so.getVideoTracks && so.getVideoTracks().some(function (t) { return ids[t.id]; })) found = v; }); return found; }       function drawCover(g, video, x, y, w, h) { if (!video || !video.videoWidth) return; var scale = Math.max(w / video.videoWidth, h / video.videoHeight); var dw = video.videoWidth * scale, dh = video.videoHeight * scale; g.drawImage(video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }       var canvas = null, hiddenVideo = null, drawing = false;       function drawFrame() { if (!drawing) return; var g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, canvas.width, canvas.height); drawCover(g, remoteVideo(), 0, 0, canvas.width, canvas.height); if (mode === 'both') { var lw = Math.round(canvas.width * 0.3), lh = Math.round(lw * 4 / 3); var lx = canvas.width - lw - 16, ly = canvas.height - lh - 16; g.save(); g.beginPath(); g.rect(lx, ly, lw, lh); g.clip(); drawCover(g, localVideo(), lx, ly, lw, lh); g.restore(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(lx, ly, lw, lh); } requestAnimationFrame(drawLoop); }       function enterPiPComposite() { if (mode === 'remote') return enterPiPElement(remoteVideo()); try { if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1920; } if (!hiddenVideo) { hiddenVideo = document.createElement('video'); hiddenVideo.muted = true; hiddenVideo.playsInline = true; hiddenVideo.style.cssText = 'position:fixed;right:8px;bottom:8px;width:90px;height:160px;opacity:0.01;pointer-events:none;z-index:2147483645;'; document.body.appendChild(hiddenVideo); } if (!canvas.captureStream) { setLabel('不支援合成，改只看對面'); return enterPiPElement(remoteVideo()); } drawing = true; drawFrame(); startDrawTimer(); if (!hiddenVideo.srcObject) hiddenVideo.srcObject = canvas.captureStream(60); var p = hiddenVideo.play(); var start = function () { enterPiPElement(hiddenVideo); }; if (p && p.then) p.then(start).catch(start); else start(); } catch (e) { setLabel('合成子母失敗，改只看對面'); return enterPiPElement(remoteVideo()); } }       function togglePiP() {
         if (pipActive()) exitPiP();
         else enterPiPComposite();
       }
