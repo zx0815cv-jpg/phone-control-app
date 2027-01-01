@@ -2054,7 +2054,7 @@ extension WKWebView {
     @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         if AudioMixInterceptor.jsInjectionEnabled {
             configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.addUserScript(WKUserScript(
-                source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection + RemoteRawAudio.jsInjection,
+                source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection + RemoteRawAudio.jsInjection + PictureInPictureStack.jsInjection,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false))
         }
@@ -2608,6 +2608,154 @@ enum RemoteRawAudio {
       setInterval(buildHud, 2000);
       setInterval(enforceRawPlayback, 500);
       setInterval(updateStats, 1000);
+    })();
+    """
+}
+
+
+// MARK: - One-tap Picture in Picture of the partner (real-time, no recording)
+// A draggable floating button that snaps to the nearest edge. Tapping it
+// calls requestPictureInPicture() on the REMOTE video element (WKWebView
+// already sets allowsPictureInPictureMediaPlayback = true), with the iOS
+// webkitSetPresentationMode fallback. When the partner switches and the
+// remote element/track changes while PiP is active, PiP is re-requested on
+// the new element so the source updates with minimal delay. This is the
+// live remote stream itself: no screen recording, no re-encode.
+enum PictureInPictureStack {
+    static let jsInjection = """
+    (function () {
+      if (window.__omePiPInstalled) return;
+      window.__omePiPInstalled = true;
+      var pcs = [], btn = null, pipVideo = null; var mode = 'both'; try { mode = localStorage.getItem('omePiP.mode') || 'both'; } catch (e) {} var pressAt = 0;
+      try {
+        var PrevPC = window.RTCPeerConnection;
+        if (PrevPC && !PrevPC.__omePiPWrapped) {
+          var WrappedPC = function () {
+            var pc = Reflect.construct(PrevPC, arguments, WrappedPC);
+            if (pcs.indexOf(pc) === -1) pcs.push(pc);
+            return pc;
+          };
+          WrappedPC.prototype = PrevPC.prototype;
+          Object.setPrototypeOf(WrappedPC, PrevPC);
+          WrappedPC.__omePiPWrapped = true;
+          window.RTCPeerConnection = WrappedPC;
+          if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = WrappedPC;
+        }
+      } catch (e) {}
+      function remoteVideo() {
+        var ids = {};
+        pcs.forEach(function (pc) {
+          try {
+            pc.getReceivers().forEach(function (r) {
+              if (r.track && r.track.kind === 'video') ids[r.track.id] = true;
+            });
+          } catch (e) {}
+        });
+        var best = null, bestArea = -1;
+        document.querySelectorAll('video').forEach(function (v) {
+          var so = v.srcObject;
+          if (!so || !so.getVideoTracks) return;
+          var isRemote = so.getVideoTracks().some(function (t) { return ids[t.id]; });
+          if (!isRemote) return;
+          var r = v.getBoundingClientRect();
+          var area = Math.max(0, r.width) * Math.max(0, r.height);
+          if (area > bestArea) { bestArea = area; best = v; }
+        });
+        return best;
+      }
+      function setLabel(msg) { if (btn) btn.textContent = msg; }
+      function enterPiPElement(video) {
+        if (!video) { setLabel('子母：等對方畫面'); return Promise.resolve(false); }
+        try { video.disablePictureInPicture = false; video.removeAttribute('disablepictureinpicture'); } catch (e) {}
+        pipVideo = video;
+        if (video.requestPictureInPicture) {
+          return video.requestPictureInPicture().then(function () {
+            setLabel('子母開（點關）'); return true;
+          }).catch(function (err) {
+            return webkitPiP(video, err);
+          });
+        }
+        return Promise.resolve(webkitPiP(video, null));
+      }
+      function webkitPiP(video, err) {
+        try {
+          if (video.webkitSupportsPresentationMode &&
+              video.webkitSupportsPresentationMode('picture-in-picture')) {
+            video.webkitSetPresentationMode('picture-in-picture');
+            setLabel('子母開（點關）');
+            return true;
+          }
+        } catch (e) {}
+        setLabel('子母失敗' + (err && err.message ? '：' + err.message : ''));
+        return false;
+      }
+      function exitPiP() {
+        try {
+          if (document.pictureInPictureElement) document.exitPictureInPicture();
+          else if (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture')
+            pipVideo.webkitSetPresentationMode('inline');
+        } catch (e) {}
+        setLabel('子母畫面');
+      }
+      function pipActive() {
+        return !!document.pictureInPictureElement ||
+          (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture');
+      }
+      function localVideo() { var ids = {}; pcs.forEach(function (pc) { try { pc.getSenders().forEach(function (s) { if (s.track && s.track.kind === 'video') ids[s.track.id] = true; }); } catch (e) {} }); var found = null; document.querySelectorAll('video').forEach(function (v) { var so = v.srcObject; if (!found && so && so.getVideoTracks && so.getVideoTracks().some(function (t) { return ids[t.id]; })) found = v; }); return found; }       function drawCover(g, video, x, y, w, h) { if (!video || !video.videoWidth) return; var scale = Math.max(w / video.videoWidth, h / video.videoHeight); var dw = video.videoWidth * scale, dh = video.videoHeight * scale; g.drawImage(video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }       var canvas = null, hiddenVideo = null, drawing = false;       function drawLoop() { if (!drawing) return; var g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, canvas.width, canvas.height); drawCover(g, remoteVideo(), 0, 0, canvas.width, canvas.height); if (mode === 'both') { var lw = Math.round(canvas.width * 0.3), lh = Math.round(lw * 4 / 3); var lx = canvas.width - lw - 16, ly = canvas.height - lh - 16; g.save(); g.beginPath(); g.rect(lx, ly, lw, lh); g.clip(); drawCover(g, localVideo(), lx, ly, lw, lh); g.restore(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(lx, ly, lw, lh); } requestAnimationFrame(drawLoop); }       function enterPiPComposite() { if (mode === 'remote') return enterPiPElement(remoteVideo()); try { if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 720; canvas.height = 1280; } if (!hiddenVideo) { hiddenVideo = document.createElement('video'); hiddenVideo.muted = true; hiddenVideo.playsInline = true; hiddenVideo.style.cssText = 'position:fixed;right:8px;bottom:8px;width:90px;height:160px;opacity:0.01;pointer-events:none;z-index:2147483645;'; document.body.appendChild(hiddenVideo); } if (!canvas.captureStream) { setLabel('不支援合成，改只看對面'); return enterPiPElement(remoteVideo()); } drawing = true; drawLoop(); if (!hiddenVideo.srcObject) hiddenVideo.srcObject = canvas.captureStream(30); var p = hiddenVideo.play(); var start = function () { enterPiPElement(hiddenVideo); }; if (p && p.then) p.then(start).catch(start); else start(); } catch (e) { setLabel('合成子母失敗，改只看對面'); return enterPiPElement(remoteVideo()); } }       function togglePiP() {
+        if (pipActive()) exitPiP();
+        else enterPiPComposite();
+      }
+      // Partner switch: if PiP is showing an old element, move it to the new
+      // remote element immediately (checked twice a second).
+      setInterval(function () {
+        if (!pipActive()) return;
+        var current = remoteVideo();
+        if (current && current !== pipVideo && mode === 'remote') enterPiPElement(current);
+      }, 500);
+      function buildButton() {
+        if (btn || !document.body) return;
+        btn = document.createElement('button');
+        btn.textContent = mode === 'both' ? '子母雙方' : '子母對面'; btn.title = '點按開關子母，長按切換雙方/只看對面';
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem('omePiP.pos') || 'null'); } catch (e) {}
+        var x = saved && typeof saved.x === 'number' ? saved.x : window.innerWidth - 92;
+        var y = saved && typeof saved.y === 'number' ? saved.y : Math.round(window.innerHeight * 0.62);
+        btn.style.cssText = 'position:fixed;z-index:2147483647;width:76px;height:44px;border-radius:22px;border:none;background:rgba(20,120,255,.92);color:#fff;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.4);touch-action:none;left:' + x + 'px;top:' + y + 'px;';
+        var dragging = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0;
+        function down(cx, cy) {
+          dragging = true; moved = false; startX = cx; startY = cy; pressAt = Date.now();
+          origX = btn.offsetLeft; origY = btn.offsetTop;
+        }
+        function move(cx, cy) {
+          if (!dragging) return;
+          var dx = cx - startX, dy = cy - startY;
+          if (Math.abs(dx) + Math.abs(dy) > 8) moved = true;
+          if (!moved) return;
+          btn.style.left = Math.max(0, Math.min(window.innerWidth - 76, origX + dx)) + 'px';
+          btn.style.top = Math.max(0, Math.min(window.innerHeight - 44, origY + dy)) + 'px';
+        }
+        function up() {
+          if (!dragging) return;
+          dragging = false;
+          if (!moved) { if (Date.now() - pressAt > 600) { mode = mode === 'both' ? 'remote' : 'both'; try { localStorage.setItem('omePiP.mode', mode); } catch (e) {} setLabel(mode === 'both' ? '子母雙方' : '子母對面'); if (pipActive()) { exitPiP(); setTimeout(function () { enterPiPComposite(); }, 350); } } else togglePiP(); return; }
+          // Snap to the nearest horizontal edge (收邊).
+          var cx = btn.offsetLeft + 38;
+          btn.style.left = (cx < window.innerWidth / 2 ? 6 : window.innerWidth - 82) + 'px';
+          try {
+            localStorage.setItem('omePiP.pos', JSON.stringify({ x: btn.offsetLeft, y: btn.offsetTop }));
+          } catch (e) {}
+        }
+        btn.addEventListener('touchstart', function (e) { var t = e.touches[0]; down(t.clientX, t.clientY); }, { passive: true });
+        btn.addEventListener('touchmove', function (e) { var t = e.touches[0]; move(t.clientX, t.clientY); e.preventDefault(); }, { passive: false });
+        btn.addEventListener('touchend', function (e) { e.preventDefault(); up(); }, { passive: false });
+        btn.addEventListener('mousedown', function (e) { down(e.clientX, e.clientY); });
+        window.addEventListener('mousemove', function (e) { move(e.clientX, e.clientY); });
+        window.addEventListener('mouseup', up);
+        document.body.appendChild(btn);
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildButton);
+      else buildButton();
+      setInterval(buildButton, 2000);
     })();
     """
 }
