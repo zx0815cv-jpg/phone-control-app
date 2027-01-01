@@ -53,8 +53,8 @@ jobs:
         run: |
           set -x
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics PiPButton.m -o PiPButton.dylib
-          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit PrivacyGuard.m -o PrivacyGuard.dylib
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework UIKit -framework CoreGraphics -framework AVFoundation -framework AVKit -framework WebKit -framework CoreMedia PiPButton.m -o PiPButton.dylib
+          clang -dynamiclib -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 -fobjc-arc -framework Foundation -framework UIKit -framework AVFoundation -framework WebKit PrivacyGuard.m -o PrivacyGuard.dylib
           file PiPButton.dylib PrivacyGuard.dylib
           ls -lh PiPButton.dylib PrivacyGuard.dylib
       - uses: actions/upload-artifact@v4
