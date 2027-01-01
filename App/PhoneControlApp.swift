@@ -65,9 +65,9 @@ final class WebViewStore: ObservableObject {
           }
           touch('touchstart', x1);
           [0.65, 0.45, 0.3, 0.2].forEach(function (ratio, i) {
-            setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 16 * (i + 1));
+            setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 8 * (i + 1));
           });
-          setTimeout(function () { touch('touchend', x2); }, 80);
+          setTimeout(function () { touch('touchend', x2); }, 40);
           return 'swiped';
         })();
         """
@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -266,7 +266,7 @@ struct WebView: UIViewRepresentable {
         window.webkit.messageHandlers.omeStatsFile.postMessage({
           action: 'export', filename: filename, content: content
         });
-        setStatsFileStatus('匯出紀錄檔：開啟分享／存到檔案…（Session ' + payload.sessions + '）');
+        setStatsFileStatus('匯出紀錄檔：開啟分享／存到檔案…（次數 ' + payload.sessions + '）');
         return;
       }
     } catch (e) {}
@@ -279,7 +279,7 @@ struct WebView: UIViewRepresentable {
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      setStatsFileStatus('匯出紀錄檔：已下載 ' + filename + '（Session ' + payload.sessions + '）');
+      setStatsFileStatus('匯出紀錄檔：已下載 ' + filename + '（次數 ' + payload.sessions + '）');
     } catch (e) {
       setStatsFileStatus('匯出紀錄檔失敗：' + (e && e.message ? e.message : String(e)));
     }
@@ -306,7 +306,7 @@ struct WebView: UIViewRepresentable {
     stats.totalSeconds = Math.max(0, Math.max(beforeTotal, inTotal) - current);
     saveStats(false);
     renderStats();
-    setStatsFileStatus('匯入紀錄檔完成：Session ' + beforeSessions + ' → ' + stats.sessions +
+    setStatsFileStatus('匯入紀錄檔完成：次數 ' + beforeSessions + ' → ' + stats.sessions +
       '，累計 ' + fmtTime(beforeTotal) + ' → ' + fmtTime(stats.totalSeconds + current) +
       '（取最大值合併，已寫回本機）');
   };
@@ -368,8 +368,8 @@ struct WebView: UIViewRepresentable {
   var lastStatsAt = 0;
   var net = { rtt: null, jitter: null, lost: null, upKbps: null, downKbps: null };
 
-  function rememberPc(pc) {
-    if (!pc || pcs.indexOf(pc) !== -1) return;
+  function installIceCandidateBatch(pc) { try { if (!pc || pc.__omeIceBatch) return; pc.__omeIceBatch = true; var handler = null, queue = [], timer = 0; function flush() { if (timer) { clearTimeout(timer); timer = 0; } var batch = queue; queue = []; if (!handler) return; batch.forEach(function (ev) { try { handler.call(pc, ev); } catch (e) {} }); } pc.addEventListener('icecandidate', function (ev) { if (!handler) return; queue.push(ev); if (!ev.candidate) { flush(); return; } if (!timer) timer = setTimeout(flush, 25); }); Object.defineProperty(pc, 'onicecandidate', { configurable: true, enumerable: true, get: function () { return handler; }, set: function (fn) { handler = (typeof fn === 'function') ? fn : null; if (!handler) { queue = []; if (timer) { clearTimeout(timer); timer = 0; } } } }); } catch (e) {} } var localVideoTrack = null, localVideoFull = null; function lowerLocalVideo() { try { if (localVideoTrack && localVideoTrack.readyState === 'live' && localVideoTrack.applyConstraints) localVideoTrack.applyConstraints({ width: { ideal: 320, max: 640 }, height: { ideal: 240, max: 480 }, frameRate: { ideal: 15, max: 24 } }).catch(function () {}); } catch (e) {} } function raiseLocalVideo() { try { if (localVideoTrack && localVideoTrack.readyState === 'live' && localVideoTrack.applyConstraints) localVideoTrack.applyConstraints(localVideoFull || { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }).catch(function () {}); } catch (e) {} } function rememberPc(pc) {
+    if (!pc || pcs.indexOf(pc) !== -1) return; installIceCandidateBatch(pc);
     pcs.push(pc);
     // AI-call style: every new peer connection gets the persistent
     // virtual outgoing track (mic + TTS mix) swapped onto its audio
@@ -400,7 +400,7 @@ struct WebView: UIViewRepresentable {
         if ((settings.voiceFx || talkVirtualWanted) && (pc.connectionState === 'connecting' || pc.connectionState === 'connected')) {
           attachVirtualToSenders();
         }
-        if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        if (pc.connectionState === 'connected') { setTimeout(raiseLocalVideo, 600); } if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') { lowerLocalVideo();
           if (!remoteReadyAt) noRemoteSince = noRemoteSince || now();
           endSession();
         }
@@ -429,10 +429,10 @@ struct WebView: UIViewRepresentable {
 
   // ---- Transparent hooks (installed at document start) ----
   try {
-    var OriginalPC = window.RTCPeerConnection;
+    var OriginalPC = window.RTCPeerConnection; var sparePc = null, spareCfgKey = null; function scheduleSparePc(cfg, cfgKey) { setTimeout(function () { try { if (!sparePc || sparePc.connectionState === 'closed') { sparePc = new OriginalPC(cfgKey ? JSON.parse(cfgKey) : cfg); spareCfgKey = cfgKey; } } catch (e) { sparePc = null; } }, 0); } try { window.addEventListener('pagehide', function () { try { if (sparePc) sparePc.close(); } catch (e) {} sparePc = null; }); } catch (e) {}
     if (OriginalPC && !OriginalPC.__omeAllFeaturesWrapped) {
       var WrappedPC = function () {
-        var pc = Reflect.construct(OriginalPC, arguments, WrappedPC);
+        var cfg = arguments[0]; var cfgKey = ''; try { cfgKey = JSON.stringify(cfg || {}); } catch (e) {} var pc; if (sparePc && spareCfgKey === cfgKey && sparePc.connectionState !== 'closed') { pc = sparePc; sparePc = null; } else { pc = Reflect.construct(OriginalPC, arguments, WrappedPC); } scheduleSparePc(cfg, cfgKey);
         rememberPc(pc);
         return pc;
       };
@@ -450,7 +450,7 @@ struct WebView: UIViewRepresentable {
       var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       var wrappedGUM = function (constraints) {
         try {
-          if (constraints && constraints.audio) {
+          if (constraints && constraints.video) { var origVideo = (typeof constraints.video === 'object') ? constraints.video : {}; localVideoFull = Object.assign({}, origVideo); if (!localVideoFull.width) localVideoFull.width = { ideal: 1280 }; if (!localVideoFull.height) localVideoFull.height = { ideal: 720 }; if (!localVideoFull.frameRate) localVideoFull.frameRate = { ideal: 30 }; constraints = Object.assign({}, constraints, { video: Object.assign({}, origVideo, { width: { ideal: 320, max: 640 }, height: { ideal: 240, max: 480 }, frameRate: { ideal: 15, max: 24 } }) }); } if (constraints && constraints.audio) {
             var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
             audio.noiseSuppression = false; audio.autoGainControl = false; audio.echoCancellation = true;
             constraints = Object.assign({}, constraints, { audio: audio });
@@ -459,12 +459,12 @@ struct WebView: UIViewRepresentable {
         return originalGUM(constraints).then(function (stream) {
           try {
             if (stream && stream.getAudioTracks && stream.getAudioTracks().length) {
-              localStream = stream;
+              localStream = stream; try { var vt = stream.getVideoTracks && stream.getVideoTracks()[0]; if (vt) localVideoTrack = vt; } catch (e) {}
               try { var st = stream.getAudioTracks()[0].getSettings(); window.__omeMicSettings = st; console.log('[ome-mic]', JSON.stringify({echoCancellation:st.echoCancellation,noiseSuppression:st.noiseSuppression,autoGainControl:st.autoGainControl})); } catch(e) {}
               refreshAnalysers();
               if (settings.voiceFx || talkVirtualWanted) applyVoiceFx().catch(function () {});
             } else if (stream && !localStream) {
-              localStream = stream;
+              localStream = stream; try { var vt = stream.getVideoTracks && stream.getVideoTracks()[0]; if (vt) localVideoTrack = vt; } catch (e) {}
             }
           } catch (e) {}
           return stream;
@@ -891,20 +891,20 @@ struct WebView: UIViewRepresentable {
       }));
     }
     try {
-      // Fastest reliable swipe: 4 move steps, one per display frame
-      // (~16ms apart, ~64ms total). A same-tick instant swipe can be
+      // Fast swipe: 4 move steps 8ms apart, touchend at ~40ms total.
+      // Still a real elapsed-time sequence (not same-tick), which some
       // ignored by swipe recognizers that need real elapsed time.
       touch('touchstart', x1);
       var steps = [0.65, 0.45, 0.3, 0.2];
       steps.forEach(function (ratio, i) {
-        setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 16 * (i + 1));
+        setTimeout(function () { touch('touchmove', window.innerWidth * ratio); }, 8 * (i + 1));
       });
-      setTimeout(function () { touch('touchend', x2); }, 80);
+      setTimeout(function () { touch('touchend', x2); }, 40);
       return true;
     } catch (e) { return false; }
   }
 
-  function goNext() {
+  function goNext() { lowerLocalVideo();
     var btn = findNextButton();
     if (btn) {
       try { btn.click(); return 'clicked'; } catch (e) {}
@@ -1173,16 +1173,16 @@ struct WebView: UIViewRepresentable {
     if (!isOme || !isTop || !document.body || fab) return;
 
     hud = el('div', null,
-      'position:fixed;left:6px;bottom:66px;z-index:2147483000;background:rgba(0,0,0,.42);color:#fff;' +
-      'font:10px/1.35 -apple-system,sans-serif;padding:4px 6px;border-radius:7px;max-width:46vw;');
+      'position:fixed;right:6px;bottom:64px;z-index:2147483000;background:rgba(0,0,0,.55);color:#fff;cursor:pointer;text-align:right;' +
+      'font:11px/1.45 -apple-system,sans-serif;padding:4px 8px;border-radius:999px;max-width:74vw;');
     hud.id = 'ome-af-hud';
-    hud.title = '點一下隱藏';
+    hud.title = '點一下收合／展開';
     hud.addEventListener('click', function () {
-      settings.hud = false;
+      els.hudCollapsed = !els.hudCollapsed; try { localStorage.setItem('omeHudCollapsed', els.hudCollapsed ? '1' : '0'); } catch (e) {} renderHud(); return;
       saveSettings();
       syncUi();
     });
-    els.hudBody = el('div');
+    els.hudCollapsed = false; try { els.hudCollapsed = localStorage.getItem('omeHudCollapsed') === '1'; } catch (e) {} els.hudBody = el('div');
     hud.appendChild(els.hudBody);
     document.body.appendChild(hud);
 
@@ -1211,7 +1211,7 @@ struct WebView: UIViewRepresentable {
     header.appendChild(close);
     panel.appendChild(header);
 
-    panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
+    panel.appendChild(toggleRow('🎤音量／連線統計小條', 'hud', function () { refreshAnalysers(); }));
     panel.appendChild(toggleRow('我方聲卡（只加工我送出的聲音，不動對方）', 'voiceFx', function () { if (!settings.voiceFx) settings.soundcard = false; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }));
     var soundcardBtn = el('button', '', 'display:block;width:100%;padding:14px;margin:8px 0;border-radius:12px;font-size:18px;font-weight:700;');
     els.soundcardBtn = soundcardBtn;
@@ -1401,7 +1401,7 @@ struct WebView: UIViewRepresentable {
     var peak = 0, sum = 0;
     for (var i = 0; i < buf.length; i++) { var a = Math.abs(buf[i]); if (a > peak) peak = a; sum += buf[i] * buf[i]; }
     var rms = Math.sqrt(sum / buf.length);
-    function db(v) { return v > 0 ? (20 * Math.log10(v)).toFixed(1) + ' dBFS' : '-inf dBFS'; }
+    function db(v) { return v > 0 ? (20 * Math.log10(v)).toFixed(1) + ' 分貝' : '無聲'; }
     els.loudMeter.textContent = '送出音量 峰值 ' + db(peak) + '（' + Math.round(peak * 100) + '%）　平均 ' + db(rms);
   }
   function renderStats() {
@@ -1412,7 +1412,7 @@ struct WebView: UIViewRepresentable {
     }
     if (!els.statsBody) return;
     els.statsBody.textContent =
-      'Session 次數：' + stats.sessions + '　累計聊天：' + fmtTime(stats.totalSeconds + current) +
+      '🔢次數：' + stats.sessions + '　累計聊天：' + fmtTime(stats.totalSeconds + current) +
       '　本次：' + fmtTime(current);
   }
   function bar(pct) {
@@ -1424,7 +1424,7 @@ struct WebView: UIViewRepresentable {
     refreshAnalysers();
     var local = levelOf(localAnalyser);
     var remote = levelOf(remoteAnalyser);
-    function dbText(v) { return v.db == null ? '未偵測到聲音' : v.db.toFixed(0) + ' dB'; }
+    function dbText(v) { return v.db == null ? '未偵測到聲音' : v.db.toFixed(0) + ' 分貝'; }
     function num(v, unit, digits) {
       return v == null || !isFinite(v) ? '--' : v.toFixed(digits == null ? 0 : digits) + unit;
     }
@@ -1434,15 +1434,15 @@ struct WebView: UIViewRepresentable {
     }
     var speaking = remote.pct >= 5 ? '講話中' : '安靜';
     els.hudBody.textContent =
-      '對方音量：已停用偵測（不動對方）\n' +
-      bar(remote.pct) + ' 峰值 ' + Math.round(remotePeakPct) + '%\n' +
-      '我 ' + bar(local.pct) + ' ' + dbText(local) + '\n' +
-      'Ping ' + num(net.rtt == null ? null : net.rtt * 1000, ' ms') +
-      '　Jitter ' + num(net.jitter == null ? null : net.jitter * 1000, ' ms') + '\n' +
-      '遺失 ' + (net.lost == null ? '--' : net.lost) +
-      '　上行 ' + num(net.upKbps, ' kbps') + '　下行 ' + num(net.downKbps, ' kbps') + '\n' +
-      '聊天 ' + fmtTime(current) + '　Session ' + stats.sessions;
-    els.hudBody.style.whiteSpace = 'pre-line';
+      (els.hudCollapsed ? '📊統計 ▸' : '📊 🔊對方音量\n' +
+      bar(remote.pct) + ' ' + Math.round(remote.pct) + '% 峰值' + Math.round(remotePeakPct) + '%\n' +
+      '🎤我方音量 ' + bar(local.pct) + ' ' + Math.round(local.pct) + '%（' + dbText(local) + '）' + '\n' +
+      '⏱️延遲 ' + num(net.rtt == null ? null : net.rtt * 1000, '毫秒') +
+      '　〰️抖動 ' + num(net.jitter == null ? null : net.jitter * 1000, '毫秒') + '\n' +
+      '📦遺失 ' + (net.lost == null ? '--' : net.lost) +
+      '　⬆️上行 ' + num(net.upKbps, '千位元/秒') + '　⬇️下行 ' + num(net.downKbps, '千位元/秒') + '\n' +
+      '🕐聊天 ' + fmtTime(current) + '　🔢次數 ' + stats.sessions + ' ▾');
+    els.hudBody.style.whiteSpace = 'normal';
   }
 
   function boot() {
@@ -2250,7 +2250,7 @@ enum AutoTalkStack {
       var lastText = '', utteranceSeq = 0, wavArrivedFor = 0, lastRepeatAt = 0;
       var hud = null, hudStatus = null, hudStats = null;
       function setStatus(msg) {
-        if (hudStatus) hudStatus.textContent = '自動講話疊加：' + msg;
+        if (hudStatus) hudStatus.textContent = '🗣️' + msg;
         try { console.log('[ome-autotalk]', msg); } catch (e) {}
       }
       function ensureCtx() {
@@ -2320,16 +2320,16 @@ enum AutoTalkStack {
         [1000, 2500].forEach(function (ms) {
           setTimeout(function () {
             audioStats().then(function (after) {
-              if (!before || !after) { setStatus(label + '：getStats 無法驗證（未宣稱對方收到）'); return; }
+              if (!before || !after) { setStatus(label + '：⚠️無法驗證（未宣稱對方收到）'); return; }
               var dPackets = after.packets - before.packets;
               var dBytes = after.bytes - before.bytes;
               var dt = Math.max(0.1, (after.t - before.t) / 1000);
               var kbps = Math.max(0, dBytes * 8 / dt / 1000);
               var dRemote = after.remotePackets - before.remotePackets;
               var verdict = dPackets > 0
-                ? (after.hasRemote && dRemote > 0 ? '對方接收封包 +' + dRemote + '（已驗證收到）' : '本機已送出，對方接收未驗證')
-                : '音訊封包未增長（未送出）';
-              var dEnergy = after.totalAudioEnergy - before.totalAudioEnergy; var silent = dEnergy < 0.0001; setStatus(label + '：上行音訊 ' + kbps.toFixed(1) + ' kbps，封包 +' + dPackets + '，sender audioLevel ' + before.audioLevel.toFixed(3) + '→' + after.audioLevel.toFixed(3) + '，totalAudioEnergy +' + dEnergy.toFixed(5) + (silent ? '（virtual track 靜音，切原生外放）' : '') + '，' + verdict);
+                ? (after.hasRemote && dRemote > 0 ? '📦對方接收 +' + dRemote + '（✅已驗證收到）' : '⬆️本機已送出，對方接收未驗證')
+                : '❌音訊封包未增長（未送出）';
+              var dEnergy = after.totalAudioEnergy - before.totalAudioEnergy; var silent = dEnergy < 0.0001; setStatus(label + '：⬆️上行 ' + kbps.toFixed(1) + ' 千位元/秒，📦封包 +' + dPackets + '，🎤我方音量 ' + before.audioLevel.toFixed(3) + '→' + after.audioLevel.toFixed(3) + '，⚡累計能量 +' + dEnergy.toFixed(5) + (silent ? '（🔇虛擬軌靜音，切原生外放）' : '') + '，' + verdict);
               if ((dPackets <= 0 || silent) && cfg.nativeBackup && lastText) nativeAloud(lastText, silent ? 'virtual-track-silent' : 'uplink-no-growth');
             });
           }, ms);
@@ -2339,7 +2339,7 @@ enum AutoTalkStack {
         try {
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeAutoTalkNative) {
             window.webkit.messageHandlers.omeAutoTalkNative.postMessage({ text: text, reason: reason });
-            setStatus('原生外放備援朗讀中（' + reason + '），靠麥克風收音送出');
+            setStatus('🔊原生外放備援朗讀中，靠麥克風收音送出');
             return true;
           }
         } catch (e) {}
@@ -2352,7 +2352,7 @@ enum AutoTalkStack {
           u.lang = 'zh-TW'; u.volume = 1;
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(u);
-          setStatus('SpeechSynthesis 備援朗讀中，靠麥克風收音送出');
+          setStatus('🔊系統語音備援朗讀中，靠麥克風收音送出');
           return true;
         } catch (e) { return false; }
       }
@@ -2430,18 +2430,18 @@ enum AutoTalkStack {
                 var g = ctx.createGain(); g.gain.value = 4;
                 src.connect(g); g.connect(mixBus); window.__omeTalkPlayingUntil = Date.now() + audio.duration * 1000 + 500;
                 src.start();
-                setStatus('TTS 已混入送出軌（' + audio.duration.toFixed(1) + ' 秒，送出端 ' + c.on + '/' + c.total + '，AudioContext ' + ctx.state + '），驗證上行中…');
+                setStatus('🗣️語音已混入送出軌（' + audio.duration.toFixed(1) + ' 秒，送出端 ' + c.on + '/' + c.total + '），驗證上行中…');
                 if (c.total === 0 && cfg.nativeBackup && lastText) nativeAloud(lastText, 'no-sender');
                 verifyUplink(before, '自動講話');
               });
             });
           }).catch(function (e) {
-            setStatus('TTS 解碼/送出失敗：' + (e && e.message ? e.message : e));
+            setStatus('❌語音解碼／送出失敗');
             if (cfg.nativeBackup && lastText) nativeAloud(lastText, 'decode-failed');
             if (prevPlayTts) prevPlayTts(b64);
           });
         } catch (e) {
-          setStatus('自動講話疊加失敗：' + (e && e.message ? e.message : e));
+          setStatus('❌自動講話失敗');
           if (prevPlayTts) prevPlayTts(b64);
         }
       };
@@ -2449,10 +2449,10 @@ enum AutoTalkStack {
       function buildHud() {
         if (hud || !document.body) return;
         hud = document.createElement('div');
-        hud.style.cssText = 'position:fixed;left:8px;bottom:120px;z-index:2147483646;background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.5;padding:8px 10px;border-radius:10px;max-width:78vw;';
-        hudStatus = document.createElement('div');
-        hudStatus.textContent = '自動講話疊加：待命（送出端監控中）';
-        hud.appendChild(hudStatus); hudStats = document.createElement('div'); hudStats.textContent = 'sender audioLevel --，totalAudioEnergy --，上行音訊 -- kbps'; hud.appendChild(hudStats);
+        hud.style.cssText = 'position:fixed;right:6px;bottom:136px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.45;padding:4px 8px;border-radius:12px;max-width:74vw;text-align:right;';
+        var hudToggle = document.createElement('button'); hudToggle.textContent = '🗣️自動講話 ▾'; hudToggle.style.cssText = 'background:none;border:none;color:#fff;font-size:11px;padding:0;cursor:pointer;'; var hudBody = document.createElement('div'); hudToggle.addEventListener('click', function () { var open = hudBody.style.display === 'none'; hudBody.style.display = open ? 'block' : 'none'; hudToggle.textContent = open ? '🗣️自動講話 ▾' : '🗣️自動講話 ▸'; lsSet('omeTalkHudCollapsed', open ? '0' : '1'); }); if (lsGet('omeTalkHudCollapsed', '0') === '1') { hudBody.style.display = 'none'; hudToggle.textContent = '🗣️自動講話 ▸'; } hud.appendChild(hudToggle); hud.appendChild(hudBody); hudStatus = document.createElement('div');
+        hudStatus.textContent = '⏳待命，送出監控中';
+        hudBody.appendChild(hudStatus); hudStats = document.createElement('div'); hudStats.textContent = '🎤我方音量 -- 🔊░░░░░░░░░░ ⚡累計能量 -- ⬆️上行 -- 千位元/秒'; hudBody.appendChild(hudStats);
         function row(label, key) {
           var lab = document.createElement('label');
           lab.style.cssText = 'display:inline-block;margin-right:10px;';
@@ -2463,7 +2463,7 @@ enum AutoTalkStack {
             setStatus(label + (cb.checked ? ' 開' : ' 關'));
           });
           lab.appendChild(cb); lab.appendChild(document.createTextNode(label));
-          hud.appendChild(lab);
+          hudBody.appendChild(lab);
         }
         row('疊加送出', 'enabled');
         row('原生外放備援', 'nativeBackup');
@@ -2477,13 +2477,13 @@ enum AutoTalkStack {
           cfg.intervalSec = Math.max(2, Number(num.value) || 10);
           lsSet('omeAutoTalkStack.intervalSec', String(cfg.intervalSec));
         });
-        lab.appendChild(num); hud.appendChild(lab);
+        lab.appendChild(num); hudBody.appendChild(lab);
         document.body.appendChild(hud);
       }
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildHud);
       else buildHud();
       setInterval(buildHud, 2000);
-      var lastSample = null; setInterval(function () { audioStats().then(function (cur) { if (!cur || !hudStats) return; var kbps = '--'; if (lastSample && cur.t > lastSample.t) kbps = Math.max(0, (cur.bytes - lastSample.bytes) * 8 / ((cur.t - lastSample.t) / 1000) / 1000).toFixed(1); var playing = window.__omeTalkPlayingUntil && Date.now() < window.__omeTalkPlayingUntil; hudStats.textContent = (playing ? '播放中' : '平常') + ' sender audioLevel ' + cur.audioLevel.toFixed(3) + '，totalAudioEnergy ' + cur.totalAudioEnergy.toFixed(5) + '，上行音訊 ' + kbps + ' kbps，封包 ' + cur.packets; lastSample = cur; }); }, 1000);       // Repeat layer: re-request native synthesis of the last text.
+      var lastSample = null; setInterval(function () { audioStats().then(function (cur) { if (!cur || !hudStats) return; var kbps = '--'; if (lastSample && cur.t > lastSample.t) kbps = Math.max(0, (cur.bytes - lastSample.bytes) * 8 / ((cur.t - lastSample.t) / 1000) / 1000).toFixed(1); var playing = window.__omeTalkPlayingUntil && Date.now() < window.__omeTalkPlayingUntil; hudStats.textContent = (playing ? '▶️播放中' : '⏸️平常') + ' 🎤我方音量 ' + cur.audioLevel.toFixed(3) + ' 🔊' + '█'.repeat(Math.round(Math.min(1, cur.audioLevel) * 10)) + '░'.repeat(10 - Math.round(Math.min(1, cur.audioLevel) * 10)) + ' ' + Math.round(cur.audioLevel * 100) + '%，⚡累計能量 ' + cur.totalAudioEnergy.toFixed(5) + '，⬆️上行 ' + kbps + ' 千位元/秒，📦封包 ' + cur.packets; lastSample = cur; }); }, 1000);       // Repeat layer: re-request native synthesis of the last text.
       setInterval(function () {
         if (!cfg.enabled || !cfg.repeat || !lastText) return;
         var t = Date.now();
@@ -2567,14 +2567,14 @@ enum RemoteRawAudio {
       function buildHud() {
         if (hud || !document.body) return;
         hud = document.createElement('div');
-        hud.style.cssText = 'position:fixed;left:8px;bottom:210px;z-index:2147483646;background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.5;padding:8px 10px;border-radius:10px;max-width:78vw;';
-        hud.textContent = '對方真實音量：等待連線（原聲不加工，volume=1）';
+        hud.style.cssText = 'position:fixed;right:6px;bottom:100px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.45;padding:4px 8px;border-radius:999px;max-width:74vw;text-align:right;cursor:pointer;';
+        hud.title = '點一下收合／展開'; hud.addEventListener('click', function () { hudCollapsedPartner = !hudCollapsedPartner; try { localStorage.setItem('omePartnerHudCollapsed', hudCollapsedPartner ? '1' : '0'); } catch (e) {} if (hudCollapsedPartner) hud.textContent = '🔊對方 ▸'; else updateStats(); }); hud.textContent = hudCollapsedPartner ? '🔊對方 ▸' : '🔊對方音量 ⏳等待連線';
         document.body.appendChild(hud);
       }
-      var last = null;
+      var last = null; var hudCollapsedPartner = false; try { hudCollapsedPartner = localStorage.getItem('omePartnerHudCollapsed') === '1'; } catch (e) {}
       function updateStats() {
         var pc = pcs.filter(function (p) { return p.connectionState !== 'closed'; })[0] || pcs[0];
-        if (!pc || !pc.getStats || !hud) return;
+        if (!hud) return; if (hudCollapsedPartner) { hud.textContent = '🔊對方 ▸'; return; } if (!pc || !pc.getStats) return;
         pc.getStats().then(function (report) {
           var cur = { audioLevel: 0, totalAudioEnergy: 0, packets: 0, bytes: 0, jitter: null, t: Date.now(), found: false };
           report.forEach(function (s) {
@@ -2594,12 +2594,12 @@ enum RemoteRawAudio {
             kbps = Math.max(0, (cur.bytes - last.bytes) * 8 / ((cur.t - last.t) / 1000) / 1000).toFixed(1);
             dEnergy = (cur.totalAudioEnergy - last.totalAudioEnergy).toFixed(5);
           }
-          var db = cur.audioLevel > 0.0001 ? (20 * Math.log10(cur.audioLevel)).toFixed(1) + ' dB' : '-inf dB';
-          hud.textContent = '對方真實音量（原聲不加工）：inbound audioLevel ' +
-            cur.audioLevel.toFixed(3) + '（' + db + '），totalAudioEnergy +' + dEnergy +
-            '/s，下行音訊 ' + kbps + ' kbps，封包 ' + cur.packets +
-            (cur.jitter != null ? '，jitter ' + Math.round(cur.jitter * 1000) + ' ms' : '') +
-            (muteRemoteOn() ? '，靜音開關開' : '，volume=1 未靜音');
+          var db = cur.audioLevel > 0.0001 ? (20 * Math.log10(cur.audioLevel)).toFixed(1) + ' 分貝' : '無聲';
+          hud.textContent = '🔊對方音量 ' + '█'.repeat(Math.round(Math.min(1, cur.audioLevel) * 10)) + '░'.repeat(10 - Math.round(Math.min(1, cur.audioLevel) * 10)) + ' ' + Math.round(cur.audioLevel * 100) + '%（' +
+            cur.audioLevel.toFixed(3) + '，' + db + '）⚡累計能量 +' + dEnergy +
+            '/秒 ⬇️下行 ' + kbps + ' 千位元/秒 📦封包 ' + cur.packets +
+            (cur.jitter != null ? ' 〰️抖動 ' + Math.round(cur.jitter * 1000) + '毫秒' : '') +
+            (muteRemoteOn() ? ' 🔇靜音開' : ' 🔊未靜音') + ' ▾';
           last = cur;
         }).catch(function () {});
       }
