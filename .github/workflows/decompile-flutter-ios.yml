@@ -16,27 +16,19 @@ concurrency:
 jobs:
   decompile:
     # Latest strongest macOS runner. Upstream worawit/blutter only supports
-    # Android libapp.so (ELF), iOS Mach-O is TODO there; Mac-XK/blutter-ios
-    # is the Mach-O fork (App.framework + Flutter.framework).
+    # Android libapp.so (ELF); Mac-XK/blutter-ios is the Mach-O fork.
     runs-on: macos-26
     timeout-minutes: 180
     steps:
       - name: Show runner image and select latest Xcode
         run: |
-          echo "ImageOS=$ImageOS"
-          echo "ImageVersion=$ImageVersion"
-          echo "RUNNER_OS=$RUNNER_OS RUNNER_ARCH=$RUNNER_ARCH"
-          uname -a
-          sw_vers
-          sysctl -n machdep.cpu.brand_string || true
+          echo "ImageOS=$ImageOS ImageVersion=$ImageVersion RUNNER_ARCH=$RUNNER_ARCH"
+          uname -a; sw_vers; sysctl -n machdep.cpu.brand_string || true
           ls -d /Applications/Xcode*.app 2>/dev/null | sort -V || true
           LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
           echo "LATEST_XCODE=$LATEST_XCODE"
           if [ -n "$LATEST_XCODE" ]; then sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"; fi
-          xcode-select -p
-          xcodebuild -version
-          clang --version | head -n 2
-          python3 --version
+          xcode-select -p; xcodebuild -version; clang --version | head -n 2; python3 --version
 
       - name: Install build dependencies
         run: |
@@ -48,33 +40,43 @@ jobs:
       - name: Clone blutter-ios (Mach-O fork of worawit/blutter)
         run: |
           git clone --depth 1 https://github.com/Mac-XK/blutter-ios.git blutter
-          git -C blutter log -1 --oneline
-          ls -la blutter
+          git -C blutter log -1 --oneline; ls -la blutter
 
       - name: Download public IPA
         run: |
           curl -L --fail --retry 5 --retry-delay 5 -o app-release.ipa https://download.6floor.top/app-release.ipa
-          ls -lh app-release.ipa
-          file app-release.ipa
+          ls -lh app-release.ipa; file app-release.ipa
           shasum -a 256 app-release.ipa | tee ipa-sha256.txt
 
-      - name: Extract App.framework/App and Flutter.framework/Flutter
+      - name: Extract App and Flutter
         run: |
           mkdir -p extracted input
           unzip -q app-release.ipa -d extracted
           APP_BIN=$(find extracted -path '*App.framework/App' -type f | head -n 1)
           FLUTTER_BIN=$(find extracted -path '*Flutter.framework/Flutter' -type f | head -n 1)
-          echo "APP_BIN=$APP_BIN"
-          echo "FLUTTER_BIN=$FLUTTER_BIN"
-          test -n "$APP_BIN"
-          test -n "$FLUTTER_BIN"
-          cp "$APP_BIN" input/App
-          cp "$FLUTTER_BIN" input/Flutter
-          ls -lh input/
-          file input/App input/Flutter | tee macho-info.txt
+          echo "APP_BIN=$APP_BIN FLUTTER_BIN=$FLUTTER_BIN"
+          test -n "$APP_BIN"; test -n "$FLUTTER_BIN"
+          cp "$APP_BIN" input/App; cp "$FLUTTER_BIN" input/Flutter
+          ls -lh input/; file input/App input/Flutter | tee macho-info.txt
           lipo -info input/App input/Flutter | tee -a macho-info.txt || true
           otool -hv input/App | tee -a macho-info.txt || true
-          otool -hv input/Flutter | tee -a macho-info.txt || true
+
+      - name: Diagnose Mach-O and Dart version
+        run: |
+          {
+            echo '== encryption =='; otool -l input/App | grep -A5 -i crypt || true
+            echo '== symbols =='; nm -gU input/App || true
+            echo '== exports =='; dyld_info -exports input/App 2>/dev/null || true
+            echo '== Dart version strings =='; strings -a input/Flutter | grep -E '^[0-9]+\.[0-9]+\.[0-9]+|stable' | head -n 40 || true
+            echo '== legacy-patched extract DartInfo =='
+            cp -R blutter blutter-legacy
+            sed -i '' 's/_kDartSnapshotData/_kDartVmSnapshotData/g; s/_kDartSnapshotText/_kDartVmSnapshotInstructions/g' blutter-legacy/extract_dart_info.py
+            grep -n kDart blutter-legacy/extract_dart_info.py || true
+            python3 -c "import sys; sys.path.insert(0,'blutter-legacy'); from extract_dart_info import extract_dart_info; print(extract_dart_info('input'))" || true
+            echo '== blutter C++ snapshot code =='
+            grep -rn -E 'kDart|findSnapshots|SnapshotData|SnapshotText|vm_snapshot|isolate_snapshot' blutter/blutter/src blutter/blutter/include 2>/dev/null | head -n 250 || true
+            echo '== blutter.py =='; sed -n '1,220p' blutter/blutter.py
+          } 2>&1 | tee diagnostics.txt
 
       - name: Run blutter-ios decompiler
         id: blutter
@@ -84,9 +86,7 @@ jobs:
           STATUS=${PIPESTATUS[0]}
           echo "blutter exit status: $STATUS" | tee -a decompile-log.txt
           echo "status=$STATUS" >> "$GITHUB_OUTPUT"
-          echo "--- output tree ---"
-          find output -type f 2>/dev/null | sort | head -n 200
-          du -sh output 2>/dev/null || true
+          find output -type f 2>/dev/null | sort | head -n 200; du -sh output 2>/dev/null || true
           exit 0
 
       - name: Assemble TXT output
@@ -99,29 +99,24 @@ jobs:
             xcodebuild -version 2>/dev/null || true
             echo "IPA: https://download.6floor.top/app-release.ipa"
             cat ipa-sha256.txt 2>/dev/null || true
-            echo
-            echo "===== Mach-O info ====="
-            cat macho-info.txt 2>/dev/null || true
-            echo
-            echo "===== blutter log ====="
-            cat decompile-log.txt 2>/dev/null || true
+            echo '===== Mach-O info ====='; cat macho-info.txt 2>/dev/null || true
+            echo '===== diagnostics ====='; cat diagnostics.txt 2>/dev/null || true
+            echo '===== blutter log ====='; cat decompile-log.txt 2>/dev/null || true
           } > artifact/decompiled.txt
           if [ -d output ] && [ -n "$(find output -type f -print -quit)" ]; then
             find output -type f | sort | while IFS= read -r f; do
-              echo >> artifact/decompiled.txt
-              echo "===== $f =====" >> artifact/decompiled.txt
-              cat "$f" >> artifact/decompiled.txt 2>/dev/null || echo "(binary/unreadable: $f)" >> artifact/decompiled.txt
+              echo >> artifact/decompiled.txt; echo "===== $f =====" >> artifact/decompiled.txt
+              cat "$f" >> artifact/decompiled.txt 2>/dev/null || true
             done
             cp -R output artifact/output
           else
             echo >> artifact/decompiled.txt
-            echo "===== FALLBACK: strings of App (blutter produced no output) =====" >> artifact/decompiled.txt
+            echo '===== FALLBACK strings of App =====' >> artifact/decompiled.txt
             strings -a input/App >> artifact/decompiled.txt || true
           fi
           cp decompile-log.txt artifact/decompile-log.txt 2>/dev/null || true
-          ls -lhR artifact | head -n 100
-          wc -l artifact/decompiled.txt
-          head -n 100 artifact/decompiled.txt
+          cp diagnostics.txt artifact/diagnostics.txt 2>/dev/null || true
+          ls -lhR artifact | head -n 100; wc -l artifact/decompiled.txt; head -n 80 artifact/decompiled.txt
 
       - name: Upload decompiled TXT artifact
         if: always()
@@ -137,24 +132,5 @@ jobs:
         run: |
           STATUS='${{ steps.blutter.outputs.status }}'
           echo "blutter status=$STATUS"
-          #test "$STATUS" = "0"
-          #test -n "$(find output -type f -print -quit 2>/dev/null)"
-            echo "===== diagnostics ====="
-            echo '== IPA largest =='; find extracted -type f -exec ls -lh {} + | sort -k5 -hr | head -n 60
-            echo '== encryption =='; otool -l input/App | grep -A5 -i crypt || true; otool -l input/Flutter | grep -A5 -i crypt || true
-            echo '== sections =='; otool -l input/App | grep -E 'sectname|segname' | head -n 80
-            echo '== libs =='; otool -L input/App || true
-            echo '== nm counts =='; nm input/App 2>/dev/null | wc -l; nm -gU input/App 2>/dev/null | wc -l
-            echo '== dart symbols =='; nm input/App 2>/dev/null | grep -iE 'dart|snapshot|kDart' | head -n 100 || true; nm -gU input/App 2>/dev/null | head -n 100 || true
-            echo '== exports =='; dyld_info -exports input/App 2>/dev/null | head -n 100 || true
-            echo '== strings =='; strings -a input/App | grep -iE 'dart|snapshot|flutter' | head -n 100 || true; strings -a input/Flutter | grep -iE 'Dart SDK|snapshot' | head -n 50 || true
-          #test "$STATUS" = "0"
-          #test -n "$(find output -type f -print -quit 2>/dev/null)"
-#          echo '== Dart version strings Flutter =='; strings -a input/Flutter | grep -E '^[0-9]+\.[0-9]+\.[0-9]+|stable|Dart' | head -n 80 || true
-          echo '== patch extract legacy names and print DartInfo =='
-          cp -R blutter blutter-legacy; sed -i '' 's/_kDartSnapshotData/_kDartVmSnapshotData/g; s/_kDartSnapshotText/_kDartVmSnapshotInstructions/g' blutter-legacy/extract_dart_info.py; grep -n kDart blutter-legacy/extract_dart_info.py
-          python3 -c "import sys; sys.path.insert(0,'blutter-legacy'); from extract_dart_info import extract_dart_info; print(extract_dart_info('input'))" || true
-          echo '== blutter C++ snapshot code =='; grep -rn -E 'kDart|snapshot|Snapshot|findSnapshots|Dart_Initialize|Initialize' blutter/blutter/src blutter/blutter/include 2>/dev/null | head -n 250
-          echo '== blutter.py =='; sed -n '1,220p' blutter/blutter.py
           test "$STATUS" = "0"
           test -n "$(find output -type f -print -quit 2>/dev/null)"
