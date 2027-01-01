@@ -1149,7 +1149,7 @@ struct WebView: UIViewRepresentable {
     return n;
   }
   var btnStyle = 'background:#222;color:#fff;border:1px solid #555;border-radius:8px;padding:7px 10px;margin:3px;font-size:14px;';
-  var rowStyle = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #333;';
+  var rowStyle = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #333;min-height:38px;box-sizing:border-box;';
 
   function toggleRow(label, key, onChange) {
     var row = el('label', null, rowStyle);
@@ -1174,7 +1174,7 @@ struct WebView: UIViewRepresentable {
 
     hud = el('div', null,
       'position:fixed;right:6px;bottom:64px;z-index:2147483000;background:rgba(0,0,0,.55);color:#fff;cursor:pointer;text-align:right;' +
-      'font:11px/1.45 -apple-system,sans-serif;padding:4px 8px;border-radius:999px;max-width:74vw;');
+      'font:11px/16px -apple-system,sans-serif;padding:4px 8px;border-radius:12px;max-width:74vw;width:74vw;height:40px;box-sizing:border-box;overflow:hidden;font-variant-numeric:tabular-nums;');
     hud.id = 'ome-af-hud';
     hud.title = '點一下收合／展開';
     hud.addEventListener('click', function () {
@@ -1199,7 +1199,7 @@ struct WebView: UIViewRepresentable {
     document.body.appendChild(fab);
 
     panel = el('div', null,
-      'position:fixed;left:8px;right:72px;bottom:66px;z-index:2147483001;max-height:68vh;overflow:auto;' +
+      'position:fixed;left:8px;right:72px;bottom:66px;z-index:2147483001;height:68vh;max-height:68vh;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-variant-numeric:tabular-nums;' +
       'background:rgba(16,16,16,.96);color:#fff;border:1px solid #555;border-radius:14px;padding:12px;' +
       'font:14px/1.45 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);');
     panel.id = 'ome-af-panel';
@@ -1244,10 +1244,10 @@ struct WebView: UIViewRepresentable {
     gainRow.appendChild(gain);
     panel.appendChild(gainRow);
 
-    els.loudMeter = el('div', '送出音量：未啟動', 'color:#9fd0ff;padding:4px 0;');
+    els.loudMeter = el('div', '送出音量：未啟動', 'color:#9fd0ff;padding:0;height:26px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;box-sizing:border-box;');
     panel.appendChild(els.loudMeter);
 
-    els.fxStatus = el('div', '', 'color:#ffb3b3;min-height:18px;padding:4px 0;');
+    els.fxStatus = el('div', '', 'color:#ffb3b3;height:44px;line-height:20px;padding:2px 0;overflow:hidden;box-sizing:border-box;font-variant-numeric:tabular-nums;');
     panel.appendChild(els.fxStatus);
 
     panel.appendChild(el('h3', '文字翻譯', 'margin:12px 0 6px;font-size:15px;'));
@@ -1268,7 +1268,7 @@ struct WebView: UIViewRepresentable {
     langRow.appendChild(lang);
     panel.appendChild(langRow);
     var translateBtn = el('button', '翻譯', btnStyle);
-    els.translateResult = el('div', '', 'white-space:pre-wrap;background:#222;border-radius:8px;padding:8px;min-height:22px;margin:6px 0;');
+    els.translateResult = el('div', '', 'white-space:pre-wrap;background:#222;border-radius:8px;padding:8px;height:64px;overflow:auto;margin:6px 0;box-sizing:border-box;');
     translateBtn.addEventListener('click', function () {
       var text = els.translateInput.value.trim();
       if (!text) { els.translateResult.textContent = '請先輸入文字'; return; }
@@ -1337,13 +1337,13 @@ struct WebView: UIViewRepresentable {
       gesturePrev = null; gestureHits = 0; gestureVideoEl = null; gestureStatusText = '';
       checkGesture();
     }));
-    els.gestureStatus = el('div', '', 'color:#9fd0ff;min-height:18px;padding:2px 0 6px;');
+    els.gestureStatus = el('div', '', 'color:#9fd0ff;padding:0;height:26px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;box-sizing:border-box;');
     panel.appendChild(els.gestureStatus);
     gestureStatusText = '';
     checkGesture();
 
     panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
-    els.statsBody = el('div');
+    els.statsBody = el('div', '', 'height:26px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;box-sizing:border-box;');
     panel.appendChild(els.statsBody);
     var clearBtn = el('button', '清除統計', btnStyle);
     clearBtn.addEventListener('click', function () {
@@ -1359,7 +1359,7 @@ struct WebView: UIViewRepresentable {
     var importBtn = el('button', '匯入紀錄檔', btnStyle);
     importBtn.addEventListener('click', importStatsFile);
     panel.appendChild(importBtn);
-    els.statsFileStatus = el('div', statsFileStatusText, 'color:#9fd0ff;min-height:18px;padding:2px 0 6px;white-space:pre-line;');
+    els.statsFileStatus = el('div', statsFileStatusText, 'color:#9fd0ff;height:44px;line-height:20px;padding:2px 0;white-space:pre-line;overflow:hidden;box-sizing:border-box;font-variant-numeric:tabular-nums;');
     panel.appendChild(els.statsFileStatus);
 
     document.body.appendChild(panel);
@@ -2449,10 +2449,10 @@ enum AutoTalkStack {
       function buildHud() {
         if (hud || !document.body) return;
         hud = document.createElement('div');
-        hud.style.cssText = 'position:fixed;right:6px;bottom:136px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.45;padding:4px 8px;border-radius:12px;max-width:74vw;text-align:right;';
+        hud.style.cssText = 'position:fixed;right:6px;bottom:140px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.45;padding:4px 8px;border-radius:12px;max-width:74vw;text-align:right;';
         var hudToggle = document.createElement('button'); hudToggle.textContent = '🗣️自動講話 ▾'; hudToggle.style.cssText = 'background:none;border:none;color:#fff;font-size:11px;padding:0;cursor:pointer;'; var hudBody = document.createElement('div'); hudToggle.addEventListener('click', function () { var open = hudBody.style.display === 'none'; hudBody.style.display = open ? 'block' : 'none'; hudToggle.textContent = open ? '🗣️自動講話 ▾' : '🗣️自動講話 ▸'; lsSet('omeTalkHudCollapsed', open ? '0' : '1'); }); if (lsGet('omeTalkHudCollapsed', '0') === '1') { hudBody.style.display = 'none'; hudToggle.textContent = '🗣️自動講話 ▸'; } hud.appendChild(hudToggle); hud.appendChild(hudBody); hudStatus = document.createElement('div');
-        hudStatus.textContent = '⏳待命，送出監控中';
-        hudBody.appendChild(hudStatus); hudStats = document.createElement('div'); hudStats.textContent = '🎤我方音量 -- 🔊░░░░░░░░░░ ⚡累計能量 -- ⬆️上行 -- 千位元/秒'; hudBody.appendChild(hudStats);
+        hudStatus.style.cssText = 'height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;'; hudStatus.textContent = '⏳待命，送出監控中';
+        hudBody.appendChild(hudStatus); hudStats = document.createElement('div'); hudStats.textContent = '🎤我方音量 -- 🔊░░░░░░░░░░ ⚡累計能量 -- ⬆️上行 -- 千位元/秒'; hudStats.style.cssText = 'height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;'; hudBody.appendChild(hudStats);
         function row(label, key) {
           var lab = document.createElement('label');
           lab.style.cssText = 'display:inline-block;margin-right:10px;';
@@ -2567,7 +2567,7 @@ enum RemoteRawAudio {
       function buildHud() {
         if (hud || !document.body) return;
         hud = document.createElement('div');
-        hud.style.cssText = 'position:fixed;right:6px;bottom:100px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.45;padding:4px 8px;border-radius:999px;max-width:74vw;text-align:right;cursor:pointer;';
+        hud.style.cssText = 'position:fixed;right:6px;bottom:108px;z-index:2147483646;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:16px;padding:4px 8px;border-radius:12px;width:74vw;height:24px;box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums;text-align:right;cursor:pointer;';
         hud.title = '點一下收合／展開'; hud.addEventListener('click', function () { hudCollapsedPartner = !hudCollapsedPartner; try { localStorage.setItem('omePartnerHudCollapsed', hudCollapsedPartner ? '1' : '0'); } catch (e) {} if (hudCollapsedPartner) hud.textContent = '🔊對方 ▸'; else updateStats(); }); hud.textContent = hudCollapsedPartner ? '🔊對方 ▸' : '🔊對方音量 ⏳等待連線';
         document.body.appendChild(hud);
       }
