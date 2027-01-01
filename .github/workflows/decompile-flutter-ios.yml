@@ -19,7 +19,8 @@ jobs:
     # Android libapp.so (ELF); Mac-XK/blutter-ios is the Mach-O fork.
     # This IPA is Dart 3.12.2 Shorebird: separate Vm/Isolate snapshot
     # symbols instead of fused _kDartSnapshotData/Text, so patch the fork:
-    # extract reads Vm snapshot header, ElfHelper loads Isolate snapshot.
+    # extract reads Vm snapshot header, ElfHelper loads Isolate snapshot,
+    # and rename ElfHelper constants clashing with Dart header macros.
     runs-on: macos-26
     timeout-minutes: 180
     steps:
@@ -45,10 +46,9 @@ jobs:
           git clone --depth 1 https://github.com/Mac-XK/blutter-ios.git blutter
           git -C blutter log -1 --oneline
           sed -i '' 's/_kDartSnapshotData/_kDartVmSnapshotData/g; s/_kDartSnapshotText/_kDartVmSnapshotInstructions/g' blutter/extract_dart_info.py
-          grep -rn '_kDartSnapshotData\|_kDartSnapshotText' blutter/blutter/src blutter/blutter/include || true
           sed -i '' 's/_kDartSnapshotData/_kDartIsolateSnapshotData/g; s/_kDartSnapshotText/_kDartIsolateSnapshotInstructions/g' blutter/blutter/src/ElfHelper.cpp
-          grep -n kDart blutter/extract_dart_info.py blutter/blutter/src/ElfHelper.cpp || true
-          sed -n '60,190p' blutter/extract_dart_info.py
+          sed -i '' 's/kVmSnapshot/kBlutterVmSnapshot/g; s/kIsolateSnapshot/kBlutterIsolateSnapshot/g' blutter/blutter/src/ElfHelper.cpp
+          grep -rn 'kBlutter.*Snapshot\|_kDart.*Snapshot' blutter/blutter/src blutter/extract_dart_info.py || true
           sed -n '150,230p' blutter/blutter/src/ElfHelper.cpp
 
       - name: Download public IPA
