@@ -2,7 +2,7 @@ import pathlib, re, urllib.request
 PATCH_URL='https://raw.githubusercontent.com/ada-l0velace/blutter/9d7612bae6aab017dee036018f71d9431753238b/scripts/shorebird_8399_runtime.patch'
 BASE='d684a576a6aa954ae107a03b2b4e1d61c3bebe93'
 data=urllib.request.urlopen(PATCH_URL).read()
-pathlib.Path('blutter/shorebird_8399_runtime.patch').write_bytes(data)
+data=data.replace(b'const intptr_t reserved_class_index = d->ReadUnsigned();',b'const intptr_t reserved_class_index = kNumPredefinedCids;'); pathlib.Path('blutter/shorebird_8399_runtime.patch').write_bytes(data)
 print('shorebird patch bytes',len(data))
 p=pathlib.Path('blutter/blutter/src/DartLoader.cpp'); s=p.read_text()
 s2=re.sub(r'#if DART_VERSION_INT >= 31200.*?#endif','init_params.vm_snapshot_data = vm_snapshot_data;\n  init_params.vm_snapshot_instructions = vm_snapshot_instructions;',s,flags=re.S)
