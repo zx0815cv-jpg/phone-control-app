@@ -61,7 +61,7 @@ jobs:
           print('patched ElfHelper vm/isolate')
           PY
           grep -n 'vm_data\|vm_text\|_kDart.*Snapshot' blutter/blutter/src/ElfHelper.cpp | head -n 40
-          sed -n '180,215p' blutter/blutter/src/ElfHelper.cpp; python3 .github/scripts/shorebird_patch.py
+          sed -n '180,215p' blutter/blutter/src/ElfHelper.cpp; curl -fsSL https://raw.githubusercontent.com/zx0815cv-jpg/phone-control-app/main/.github/scripts/shorebird_patch.py -o /tmp/shorebird_patch.py && python3 /tmp/shorebird_patch.py
 
       - name: Download public IPA
         run: |
