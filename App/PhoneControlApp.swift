@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -223,7 +223,7 @@ struct WebView: UIViewRepresentable {
     // AI-call style: every new peer connection gets the persistent
     // virtual outgoing track (mic + TTS mix) swapped onto its audio
     // sender, so switching partners does not drop auto-talk.
-    if (settings.voiceFx) {
+    if (settings.voiceFx || talkVirtualWanted) {
       [0, 500, 1500].forEach(function (ms) {
         setTimeout(function () { attachVirtualToSenders(); }, ms);
       });
@@ -246,7 +246,7 @@ struct WebView: UIViewRepresentable {
         } catch (e) {}
       });
       pc.addEventListener('connectionstatechange', function () {
-        if (settings.voiceFx && (pc.connectionState === 'connecting' || pc.connectionState === 'connected')) {
+        if ((settings.voiceFx || talkVirtualWanted) && (pc.connectionState === 'connecting' || pc.connectionState === 'connected')) {
           attachVirtualToSenders();
         }
         if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
@@ -311,7 +311,7 @@ struct WebView: UIViewRepresentable {
               localStream = stream;
               try { var st = stream.getAudioTracks()[0].getSettings(); window.__omeMicSettings = st; console.log('[ome-mic]', JSON.stringify({echoCancellation:st.echoCancellation,noiseSuppression:st.noiseSuppression,autoGainControl:st.autoGainControl})); } catch(e) {}
               refreshAnalysers();
-              if (settings.voiceFx) applyVoiceFx().catch(function () {});
+              if (settings.voiceFx || talkVirtualWanted) applyVoiceFx().catch(function () {});
             } else if (stream && !localStream) {
               localStream = stream;
             }
@@ -423,25 +423,30 @@ struct WebView: UIViewRepresentable {
   var fx = null;
   var fxError = '';
   var talkStatus = '';
+  var talkVirtualWanted = false; // auto-talk virtual track, separate from my soundcard switch
 
   function setTalkStatus(msg) {
     talkStatus = msg;
-    fxError = msg;
     renderFxStatus();
+  }
+  function mySoundcardGain() {
+    return settings.voiceFx ? clamp(Number(settings.voiceGain) || 1, 1, 1000) : 1;
   }
 
   function ensureVirtualTrack() {
     var ctx = ensureAudioCtx();
     if (fx && fx.dest && fx.processedTrack && fx.processedTrack.readyState === 'live') {
-      if (fx.gain) fx.gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
+      if (fx.micGain) fx.micGain.gain.value = mySoundcardGain();
       attachMicToVirtual();
       return fx;
     }
     var dest = ctx.createMediaStreamDestination();
     var pre = ctx.createGain();          // mix bus: mic + TTS
     pre.gain.value = 1;
-    var gain = ctx.createGain();         // user gain slider
-    gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
+    var micGain = ctx.createGain();      // my soundcard gain: mic only, 1 when soundcard off
+    micGain.gain.value = mySoundcardGain();
+    var gain = ctx.createGain();         // master mix gain, always unity
+    gain.gain.value = 1;
     var shaper = ctx.createWaveShaper(); // soft clip so big gain saturates
     var curve = new Float32Array(1024);
     for (var ci = 0; ci < 1024; ci++) {
@@ -450,11 +455,11 @@ struct WebView: UIViewRepresentable {
     }
     shaper.curve = curve;
     shaper.oversample = '4x';
-    pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
+    micGain.connect(pre); pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
     var processedTrack = dest.stream.getAudioTracks()[0];
     if (!processedTrack) throw new Error('virtual track unavailable');
     fx = {
-      dest: dest, comp: pre, pre: pre, gain: gain, shaper: shaper,
+      dest: dest, comp: pre, pre: pre, gain: gain, micGain: micGain, shaper: shaper,
       processedTrack: processedTrack,
       source: null, gate: null, gateAnalyser: null,
       originalTrack: null, micTrackId: null
@@ -474,7 +479,7 @@ struct WebView: UIViewRepresentable {
     var source = ctx.createMediaStreamSource(new MediaStream([track]));
     var gate = ctx.createGain();
     gate.gain.value = 1;
-    source.connect(gate); gate.connect(fx.pre);
+    source.connect(gate); gate.connect(fx.micGain);
     fx.source = source; fx.gate = gate;
     fx.originalTrack = track; fx.micTrackId = track.id;
     return true;
@@ -497,7 +502,7 @@ struct WebView: UIViewRepresentable {
   }
 
   function attachVirtualToSenders() {
-    if (!settings.voiceFx) return Promise.resolve(false);
+    if (!settings.voiceFx && !talkVirtualWanted) return Promise.resolve(false);
     try { ensureVirtualTrack(); } catch (e) {
       setTalkStatus('虛擬音軌建立失敗：' + (e && e.message ? e.message : String(e)));
       return Promise.resolve(false);
@@ -526,7 +531,12 @@ struct WebView: UIViewRepresentable {
   }
 
   function applyVoiceFx() {
-    if (!settings.voiceFx) return disableVoiceFx();
+    if (fx && fx.micGain) fx.micGain.gain.value = mySoundcardGain();
+    if (!settings.voiceFx && !talkVirtualWanted) return disableVoiceFx();
+    if (!settings.voiceFx && talkVirtualWanted) {
+      // My soundcard is OFF; only the auto-talk virtual track stays.
+      return attachVirtualToSenders();
+    }
     return attachVirtualToSenders().then(function (ok) {
       if (!ok && countVirtualSenders().total === 0) {
         setTalkStatus(fx && fx.micTrackId
@@ -557,6 +567,10 @@ struct WebView: UIViewRepresentable {
             setTalkStatus('自動講話播完（' + Math.round(audio.duration * 10) / 10 +
               ' 秒，送出端在虛擬軌 ' + c2.onVirtual + '/' + c2.total +
               '，上行 ' + (net.upKbps == null ? '--' : Math.round(net.upKbps)) + ' kbps）');
+            if (!settings.autoTalk && !settings.voiceFx) {
+              talkVirtualWanted = false;
+              disableVoiceFx();
+            }
           };
           src.start();
           setTalkStatus('自動講話已解碼並接入常駐虛擬軌（' +
@@ -574,7 +588,8 @@ struct WebView: UIViewRepresentable {
   function speakToPartner(text) {
     text = String(text || '').trim();
     if (!text) return Promise.resolve(false);
-    if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); }
+    talkVirtualWanted = true; // separate from my soundcard switch; do not turn it on
+    syncUi(); renderFxStatus();
     // Reuse the persistent virtual track; do not rebuild the graph.
     return attachVirtualToSenders().then(function () {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeSpeak) {
@@ -592,7 +607,7 @@ struct WebView: UIViewRepresentable {
     // Restore the raw mic on senders but keep the virtual graph alive
     // so re-enabling / auto-talk reuses the same track.
     var originalTrack = fx && fx.originalTrack;
-    fxError = ''; talkStatus = '';
+    if (fx && fx.micGain) fx.micGain.gain.value = 1;
     renderFxStatus();
     if (!originalTrack) return Promise.resolve(true);
     var jobs = [];
@@ -969,7 +984,7 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(header);
 
     panel.appendChild(toggleRow('Mic HUD／連線統計', 'hud', function () { refreshAnalysers(); }));
-    panel.appendChild(toggleRow('Voice FX（聲音加工總開關）', 'voiceFx', function () { if (!settings.voiceFx) settings.soundcard = false; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }));
+    panel.appendChild(toggleRow('我方聲卡（只加工我送出的聲音，不動對方）', 'voiceFx', function () { if (!settings.voiceFx) settings.soundcard = false; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }));
     var soundcardBtn = el('button', '', 'display:block;width:100%;padding:14px;margin:8px 0;border-radius:12px;font-size:18px;font-weight:700;');
     els.soundcardBtn = soundcardBtn;
     soundcardBtn.addEventListener('click', function () {
@@ -987,14 +1002,14 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(soundcardBtn);
 
     var gainRow = el('div', null, rowStyle);
-    gainRow.appendChild(el('span', '爆音增益（1=原音，最高1000倍佔滿爆音）'));
+    gainRow.appendChild(el('span', '我方聲卡增益（只放大我送出的聲音，1=原音，最高1000倍；我方聲卡關閉時不生效）'));
     var gain = document.createElement('input');
     gain.type = 'range'; gain.min = '1'; gain.max = '1000'; gain.step = '0.1';
     gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
-      if (fx && fx.gain) fx.gain.gain.value = settings.voiceGain;
-      else if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); applyVoiceFx().catch(function () {}); }
+      if (fx && fx.micGain) fx.micGain.gain.value = mySoundcardGain();
+      renderFxStatus(); // moving the slider never turns my soundcard on by itself
     });
     els.gainSlider = gain;
     gainRow.appendChild(gain);
@@ -1065,6 +1080,11 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(talkIntervalRow);
     panel.appendChild(toggleRow('一直重複講', 'autoTalk', function () {
       if (settings.autoTalk) speakToPartner(settings.talkText);
+      else {
+        talkVirtualWanted = false;
+        if (!settings.voiceFx) disableVoiceFx();
+        renderFxStatus();
+      }
     }));
 
 
@@ -1113,14 +1133,19 @@ struct WebView: UIViewRepresentable {
     if (els.gainSlider) els.gainSlider.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
     if (els.soundcardBtn) {
       els.soundcardBtn.textContent = settings.soundcard
-        ? '聲卡超大聲：開（增益500倍，點我關閉）'
-        : '聲卡超大聲：關（點我開啟）';
+        ? '我方聲卡超大聲：開（我方增益500倍，點我關閉）'
+        : '我方聲卡超大聲：關（點我開啟我方聲卡）';
       els.soundcardBtn.style.background = settings.soundcard ? '#d32f2f' : '#333';
       els.soundcardBtn.style.color = '#fff';
     }
   }
   function renderFxStatus() {
-    if (els.fxStatus) els.fxStatus.textContent = fxError || '';
+    if (els.fxStatus) {
+      els.fxStatus.style.whiteSpace = 'pre-line';
+      els.fxStatus.textContent =
+        '我方聲卡：' + (settings.voiceFx ? '開（只加工我送出的聲音，不動對方）' : '關（我送出原音，不動對方）') +
+        (talkStatus ? '\n自動講話虛擬軌：' + talkStatus : '');
+    }
   }
   function renderStats() {
     if (!els.statsBody) return;
@@ -1170,7 +1195,7 @@ struct WebView: UIViewRepresentable {
     if (isOme && isTop && !fab) boot();
     applyVisual();
     applyAudioMute();
-    if (settings.voiceFx) {
+    if (settings.voiceFx || talkVirtualWanted) {
       // Idempotent: reuses the persistent virtual track, only re-attaches
       // mic / senders if a new partner connection swapped them back.
       var c = countVirtualSenders();
