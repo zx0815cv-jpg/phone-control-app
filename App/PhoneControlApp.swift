@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -174,7 +174,6 @@ struct WebView: UIViewRepresentable {
     autoSkipTimeout: false,
     autoNext8: false,
     muteRemote: false,
-    remoteVolume: 1,
     muteMic: false,
     gestureNext: false,
     panelOpen: false,
@@ -183,7 +182,11 @@ struct WebView: UIViewRepresentable {
   var settings = Object.assign({}, defaults);
   try {
     var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    if (saved && typeof saved === 'object') settings = Object.assign({}, defaults, saved);
+    if (saved && typeof saved === 'object') {
+      // Only known keys survive: dead settings from older versions are dropped.
+      Object.keys(defaults).concat(['naturalVoiceV1', 'prevVoiceFx', 'prevVoiceGain'])
+        .forEach(function (k) { if (k in saved) settings[k] = saved[k]; });
+    }
   } catch (e) {}
   settings.panelOpen = false;
   if (!settings.naturalVoiceV1) {
@@ -580,11 +583,33 @@ struct WebView: UIViewRepresentable {
   function mySoundcardGain() {
     return settings.voiceFx ? clamp(Number(settings.voiceGain) || 1, 1, 1000) : 1;
   }
+  // Soft-clip is part of MY soundcard only: it acts solely while my
+  // soundcard is on AND my gain is above 1. Soundcard off or gain 1 =
+  // the virtual track is a straight pass-through (shaper bypassed, no
+  // waveform compression), so neither my voice nor auto-talk TTS is
+  // squeezed when I have not asked for gain.
+  function softClipActive() {
+    return !!settings.voiceFx && clamp(Number(settings.voiceGain) || 1, 1, 1000) > 1;
+  }
+  function syncFxRouting() {
+    if (!fx || !fx.gain || !fx.shaper || !fx.dest) return;
+    var wantSoft = softClipActive();
+    if (fx.softClipOn === wantSoft) return;
+    try { fx.gain.disconnect(); } catch (e) {}
+    try { fx.shaper.disconnect(); } catch (e) {}
+    if (wantSoft) {
+      fx.gain.connect(fx.shaper); fx.shaper.connect(fx.dest);
+    } else {
+      fx.gain.connect(fx.dest); // bypass: linear pass-through, shaper out of path
+    }
+    fx.softClipOn = wantSoft;
+  }
 
   function ensureVirtualTrack() {
     var ctx = ensureAudioCtx();
     if (fx && fx.dest && fx.processedTrack && fx.processedTrack.readyState === 'live') {
       if (fx.micGain) fx.micGain.gain.value = mySoundcardGain();
+      syncFxRouting();
       attachMicToVirtual();
       return fx;
     }
@@ -603,11 +628,16 @@ struct WebView: UIViewRepresentable {
     }
     shaper.curve = curve;
     shaper.oversample = '4x';
-    micGain.connect(pre); pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
+    micGain.connect(pre); pre.connect(gain);
+    // Start bypassed unless my soundcard gain actually calls for soft-clip.
+    var startSoft = softClipActive();
+    if (startSoft) { gain.connect(shaper); shaper.connect(dest); }
+    else { gain.connect(dest); }
     var processedTrack = dest.stream.getAudioTracks()[0];
     if (!processedTrack) throw new Error('virtual track unavailable');
     fx = {
       dest: dest, comp: pre, pre: pre, gain: gain, micGain: micGain, shaper: shaper,
+      softClipOn: startSoft,
       processedTrack: processedTrack,
       source: null, gate: null, gateAnalyser: null,
       originalTrack: null, micTrackId: null
@@ -680,6 +710,7 @@ struct WebView: UIViewRepresentable {
 
   function applyVoiceFx() {
     if (fx && fx.micGain) fx.micGain.gain.value = mySoundcardGain();
+    syncFxRouting();
     if (!settings.voiceFx && !talkVirtualWanted) return disableVoiceFx();
     if (!settings.voiceFx && talkVirtualWanted) {
       // My soundcard is OFF; only the auto-talk virtual track stays.
@@ -756,6 +787,7 @@ struct WebView: UIViewRepresentable {
     // so re-enabling / auto-talk reuses the same track.
     var originalTrack = fx && fx.originalTrack;
     if (fx && fx.micGain) fx.micGain.gain.value = 1;
+    syncFxRouting(); // soundcard off => shaper bypassed, straight pass-through
     renderFxStatus();
     if (!originalTrack) return Promise.resolve(true);
     var jobs = [];
@@ -907,7 +939,7 @@ struct WebView: UIViewRepresentable {
       localStream.getAudioTracks().forEach(function (t) { t.enabled = !settings.muteMic; });
     }
     // muteRemote: silence only the local playback of the partner.
-    // Toggle the remote media elements' muted flag; never touch volume,
+    // Toggle the remote media elements' muted flag only; playback level untouched,
     // never touch my mic / outgoing track. Restores prior muted state.
     try {
       var els = document.querySelectorAll('video,audio');
@@ -1211,6 +1243,7 @@ struct WebView: UIViewRepresentable {
     gain.addEventListener('input', function () {
       settings.voiceGain = Number(gain.value); saveSettings();
       if (fx && fx.micGain) fx.micGain.gain.value = mySoundcardGain();
+      syncFxRouting(); // gain back to 1 => soft-clip bypassed immediately
       renderFxStatus(); // moving the slider never turns my soundcard on by itself
     });
     els.gainSlider = gain;
