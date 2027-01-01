@@ -96,6 +96,21 @@ struct WebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(audioSessionScript)
 
+        // Native stats persistence: UserDefaults survives an overwrite
+        // install/update with the same bundle id, unlike WKWebView
+        // localStorage. Injected before the all-features script so JS can
+        // merge (max) synchronously at startup; JS writes back via the
+        // omeStats message handler on every change.
+        let defaults = UserDefaults.standard
+        let nativeSessions = defaults.integer(forKey: Coordinator.statsSessionsKey)
+        let nativeTotalSeconds = defaults.double(forKey: Coordinator.statsTotalSecondsKey)
+        let nativeStatsScript = WKUserScript(
+            source: "window.__omeNativeStats = {sessions: \(nativeSessions), totalSeconds: \(nativeTotalSeconds)};",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(nativeStatsScript)
+
         // Injected at document start in all frames so the RTCPeerConnection and
         // getUserMedia hooks are installed before ome.tv creates its call.
         // The JS itself only builds the panel on the top frame of ome.tv and
@@ -107,6 +122,7 @@ struct WebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(allFeaturesScript)
         config.userContentController.add(context.coordinator, name: "omeSpeak")
+        config.userContentController.add(context.coordinator, name: "omeStats")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -124,14 +140,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -181,13 +197,40 @@ struct WebView: UIViewRepresentable {
       stats.totalSeconds = Number(savedStats.totalSeconds) || 0;
     }
   } catch (e) {}
+  // Native persistence (Swift UserDefaults) is the source of truth across
+  // app updates: WKWebView localStorage can be wiped by an update/reinstall,
+  // UserDefaults in the app container survives an overwrite install with the
+  // same bundle id. Swift injects window.__omeNativeStats before this script;
+  // migrate by taking the max of native and legacy localStorage per field.
+  try {
+    var nativeStats = window.__omeNativeStats;
+    if (nativeStats && typeof nativeStats === 'object') {
+      stats.sessions = Math.max(stats.sessions, Number(nativeStats.sessions) || 0);
+      stats.totalSeconds = Math.max(stats.totalSeconds, Number(nativeStats.totalSeconds) || 0);
+    }
+  } catch (e) {}
+  var lastStatsCheckpointAt = 0;
+  function postNativeStats(sessions, totalSeconds, clear) {
+    if (!isTop) return;
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeStats) {
+        window.webkit.messageHandlers.omeStats.postMessage({
+          sessions: sessions, totalSeconds: totalSeconds, clear: !!clear
+        });
+      }
+    } catch (e) {}
+  }
 
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
   }
-  function saveStats() {
+  function saveStats(clear) {
     try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) {}
+    postNativeStats(stats.sessions, stats.totalSeconds, clear);
   }
+  // Write the migrated max back immediately so legacy localStorage values
+  // land in native storage even if no new session happens this launch.
+  saveStats(false);
   function now() { return Date.now(); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function fmtTime(sec) {
@@ -782,58 +825,112 @@ struct WebView: UIViewRepresentable {
   }
 
   // Gesture next: wave detection on the local camera preview via frame
-  // differencing. A deliberate wave in front of the camera produces large
-  // motion across two consecutive samples; then goNext() with cooldown.
+  // differencing. Diagnostics are shown under the toggle so a failure is
+  // visible (no local video found vs motion below threshold vs triggered)
+  // instead of silently doing nothing.
   var gestureCanvas = null, gesturePrev = null, gestureHits = 0, lastGestureAt = 0;
+  var gestureVideoEl = null, gestureStatusText = '';
+  var GESTURE_DIFF = 48;        // per-pixel RGB-sum change (was 90: too strict)
+  var GESTURE_RATIO = 0.055;    // 5.5% of pixels moving (was 16%: wave missed)
+  var GESTURE_MAX_RATIO = 0.65; // whole-frame change = lighting/scene, ignore
+  var GESTURE_HITS = 2;         // consecutive samples required (anti false-fire)
+  var GESTURE_COOLDOWN_MS = 4000;
+  function renderGestureStatus(text) {
+    if (text === gestureStatusText) return;
+    gestureStatusText = text;
+    if (els.gestureStatus) els.gestureStatus.textContent = text;
+  }
   function localVideoEl() {
     var videos = document.querySelectorAll('video');
     var smallest = null, smallestArea = Infinity;
     for (var i = 0; i < videos.length; i++) {
       var v = videos[i];
-      if (localStream && v.srcObject === localStream) return v;
+      // 1) exact local stream match wins, if it is actually rendering
+      if (localStream && v.srcObject === localStream) {
+        if (v.readyState >= 2 && v.videoWidth > 0) return v;
+        continue;
+      }
+      // 2) otherwise smallest visible non-remote video (self preview)
+      if (remoteStream && v.srcObject === remoteStream) continue;
+      if (v.readyState < 2 || !v.videoWidth) continue;
       var r = v.getBoundingClientRect();
       var area = Math.max(0, r.width) * Math.max(0, r.height);
-      if (area > 0 && area < smallestArea) { smallestArea = area; smallest = v; }
+      if (area <= 0) continue;
+      try {
+        var cs = window.getComputedStyle(v);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      } catch (e) {}
+      if (area < smallestArea) { smallestArea = area; smallest = v; }
     }
-    return videos.length > 1 ? smallest : null;
+    return smallest;
   }
   function checkGesture() {
-    if (!settings.gestureNext) { gesturePrev = null; gestureHits = 0; return; }
-    if (now() - lastGestureAt < 3000) return;
+    if (!settings.gestureNext) {
+      gesturePrev = null; gestureHits = 0; gestureVideoEl = null;
+      renderGestureStatus('手勢換人：關');
+      return;
+    }
     var v = localVideoEl();
-    if (!v || v.readyState < 2 || !v.videoWidth) return;
+    if (!v) {
+      gesturePrev = null; gestureHits = 0; gestureVideoEl = null;
+      renderGestureStatus('手勢偵測中：本地鏡頭未找到（等自己畫面出現）');
+      return;
+    }
+    if (v !== gestureVideoEl) { gestureVideoEl = v; gesturePrev = null; gestureHits = 0; }
     if (!gestureCanvas) {
       gestureCanvas = document.createElement('canvas');
       gestureCanvas.width = 64; gestureCanvas.height = 48;
     }
     var ctx = gestureCanvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
+    if (!ctx) { renderGestureStatus('手勢偵測中：無法建立畫面取樣'); return; }
+    var data;
     try {
       ctx.drawImage(v, 0, 0, 64, 48);
-      var data = ctx.getImageData(0, 0, 64, 48).data;
-      if (gesturePrev) {
-        var changed = 0, total = 64 * 48;
-        for (var i = 0; i < data.length; i += 4) {
-          var diff = Math.abs(data[i] - gesturePrev[i]) +
-                     Math.abs(data[i + 1] - gesturePrev[i + 1]) +
-                     Math.abs(data[i + 2] - gesturePrev[i + 2]);
-          if (diff > 90) changed++;
-        }
-        if (changed / total > 0.16) {
-          gestureHits++;
-          if (gestureHits >= 2) {
-            gestureHits = 0;
-            lastGestureAt = now();
-            gesturePrev = null;
-            goNext();
-            return;
-          }
-        } else {
-          gestureHits = 0;
-        }
+      data = ctx.getImageData(0, 0, 64, 48).data;
+    } catch (e) {
+      renderGestureStatus('手勢偵測中：讀取本地畫面失敗 ' + (e && e.message ? e.message : ''));
+      return;
+    }
+    var ratio = 0;
+    if (gesturePrev) {
+      var changed = 0, total = 64 * 48;
+      for (var i = 0; i < data.length; i += 4) {
+        var diff = Math.abs(data[i] - gesturePrev[i]) +
+                   Math.abs(data[i + 1] - gesturePrev[i + 1]) +
+                   Math.abs(data[i + 2] - gesturePrev[i + 2]);
+        if (diff > GESTURE_DIFF) changed++;
       }
-      gesturePrev = new Uint8ClampedArray(data);
-    } catch (e) {}
+      ratio = changed / total;
+    }
+    gesturePrev = new Uint8ClampedArray(data);
+    var pct = Math.round(ratio * 1000) / 10;
+    var cooldownLeft = GESTURE_COOLDOWN_MS - (now() - lastGestureAt);
+    if (cooldownLeft > 0) {
+      gestureHits = 0;
+      renderGestureStatus('手勢已觸發下一位（動作量 ' + pct + '%），冷卻 ' +
+        Math.ceil(cooldownLeft / 1000) + ' 秒');
+      return;
+    }
+    if (ratio > GESTURE_MAX_RATIO) {
+      gestureHits = 0;
+      renderGestureStatus('手勢偵測中：動作量 ' + pct + '% 過大（光線/畫面變化，忽略）');
+      return;
+    }
+    if (ratio >= GESTURE_RATIO) {
+      gestureHits++;
+      if (gestureHits >= GESTURE_HITS) {
+        gestureHits = 0;
+        lastGestureAt = now();
+        gesturePrev = null;
+        renderGestureStatus('手勢已觸發下一位（動作量 ' + pct + '%）');
+        goNext();
+        return;
+      }
+    } else {
+      gestureHits = 0;
+    }
+    renderGestureStatus('手勢偵測中：動作量 ' + pct + '%（門檻 ' +
+      (GESTURE_RATIO * 100) + '%，連續 ' + gestureHits + '/' + GESTURE_HITS + '）');
   }
 
   function remoteVideoReady() {
@@ -1102,8 +1199,13 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('關閉對方講話（我聽不到對方、對方聽得到我）', 'muteRemote', applyAudioMute));
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
     panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
-      gesturePrev = null; gestureHits = 0;
+      gesturePrev = null; gestureHits = 0; gestureVideoEl = null; gestureStatusText = '';
+      checkGesture();
     }));
+    els.gestureStatus = el('div', '', 'color:#9fd0ff;min-height:18px;padding:2px 0 6px;');
+    panel.appendChild(els.gestureStatus);
+    gestureStatusText = '';
+    checkGesture();
 
     panel.appendChild(el('h3', '統計紀錄', 'margin:12px 0 6px;font-size:15px;'));
     els.statsBody = el('div');
@@ -1112,7 +1214,8 @@ struct WebView: UIViewRepresentable {
     clearBtn.addEventListener('click', function () {
       stats = { sessions: 0, totalSeconds: 0 };
       countedTrackIds = {};
-      saveStats(); renderStats();
+      if (sessionStartedAt) sessionStartedAt = now();
+      saveStats(true); renderStats();
     });
     panel.appendChild(clearBtn);
 
@@ -1148,8 +1251,12 @@ struct WebView: UIViewRepresentable {
     }
   }
   function renderStats() {
-    if (!els.statsBody) return;
     var current = sessionStartedAt ? (now() - sessionStartedAt) / 1000 : 0;
+    if (sessionStartedAt && now() - lastStatsCheckpointAt >= 5000) {
+      lastStatsCheckpointAt = now();
+      postNativeStats(stats.sessions, stats.totalSeconds + current, false);
+    }
+    if (!els.statsBody) return;
     els.statsBody.textContent =
       'Session 次數：' + stats.sessions + '　累計聊天：' + fmtTime(stats.totalSeconds + current) +
       '　本次：' + fmtTime(current);
@@ -1217,13 +1324,15 @@ struct WebView: UIViewRepresentable {
       speakToPartner(settings.talkText);
     }
   }, 500);
-  setInterval(checkGesture, 250);
+  setInterval(checkGesture, 200);
   setInterval(renderHud, 100);
   setInterval(updateNetStats, 1000);
 })();
 """#
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        static let statsSessionsKey = "omeAllFeatures.stats.sessions"
+        static let statsTotalSecondsKey = "omeAllFeatures.stats.totalSeconds"
         private let synthesizer = AVSpeechSynthesizer()
         private let store: WebViewStore
         private var popupWebView: WKWebView?
@@ -1235,6 +1344,26 @@ struct WebView: UIViewRepresentable {
 
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "omeStats" {
+                guard let body = message.body as? [String: Any] else { return }
+                let defaults = UserDefaults.standard
+                if (body["clear"] as? NSNumber)?.boolValue == true {
+                    defaults.set(0, forKey: Self.statsSessionsKey)
+                    defaults.set(0.0, forKey: Self.statsTotalSecondsKey)
+                } else {
+                    // Max-merge: a stale frame/checkpoint must never shrink
+                    // the lifetime counters; only explicit clear resets.
+                    if let sessions = (body["sessions"] as? NSNumber)?.intValue {
+                        defaults.set(max(defaults.integer(forKey: Self.statsSessionsKey), sessions),
+                                     forKey: Self.statsSessionsKey)
+                    }
+                    if let total = (body["totalSeconds"] as? NSNumber)?.doubleValue {
+                        defaults.set(max(defaults.double(forKey: Self.statsTotalSecondsKey), total),
+                                     forKey: Self.statsTotalSecondsKey)
+                    }
+                }
+                return
+            }
             guard message.name == "omeSpeak", let text = message.body as? String, !text.isEmpty else { return }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = AVSpeechSynthesisVoice(language: "zh-TW")
