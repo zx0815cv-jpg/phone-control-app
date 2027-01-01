@@ -34,7 +34,7 @@ final class PseudoNative: NSObject, ObservableObject, WKScriptMessageHandler, AV
     @Published var enabled = true
     @Published var status = "🎥偽原生：待啟動"
     @Published var gain: Double = 1.0 { didSet { applyGain() } }
-    @Published var talkText = "你好"
+    @Published var remoteSound = true { didSet { pushState() } }; @Published var talkText = "你好"
 
     private var installed = false
     private var webViews: [WeakWebView] = []
@@ -273,7 +273,7 @@ final class PseudoNative: NSObject, ObservableObject, WKScriptMessageHandler, AV
     }
 
     private func pushState() {
-        let js = "window.__omeNativeState && window.__omeNativeState({enabled:\(enabled),denied:\(denied),mirrored:\(position == .front)})"
+        let js = "window.__omeNativeState && window.__omeNativeState({enabled:\(enabled),denied:\(denied),mirrored:\(position == .front),remoteSound:\(remoteSound)})"
         pushJS(js)
     }
 
@@ -308,7 +308,7 @@ final class PseudoNative: NSObject, ObservableObject, WKScriptMessageHandler, AV
       window.__omePseudoInstalled = true;
       var host = (location.hostname || '').toLowerCase();
       var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
-      var state = { enabled: true, denied: false, mirrored: true };
+      var state = { enabled: true, denied: false, mirrored: true, remoteSound: true };
       var canvas = null, ctx = null, stream = null, actx = null, dest = null;
       var micGain = null, ttsGain = null, nextMic = 0, nextTts = 0, lastFrame = 0;
       var pcs = [];
@@ -427,7 +427,7 @@ final class PseudoNative: NSObject, ObservableObject, WKScriptMessageHandler, AV
         window.RTCPeerConnection = WrappedPC;
         if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = WrappedPC;
       }
-      setInterval(function () {
+      function applyRemoteSound(){try{document.querySelectorAll('video,audio').forEach(function(el){var s=el.srcObject;if(!s||!s.getAudioTracks)return;var local=false;if(stream){var ids=stream.getTracks().map(function(t){return t.id;});local=s.getTracks().some(function(t){return ids.indexOf(t.id)>=0;});}if(!local){el.muted=!state.remoteSound;el.volume=state.remoteSound?1:0;}});}catch(e){}try{pcs.forEach(function(pc){pc.getReceivers().forEach(function(r){if(r.track&&r.track.kind==='audio')r.track.enabled=state.remoteSound;});});}catch(e){}} window.__omeRemoteSound=function(v){state.remoteSound=!!v;applyRemoteSound();}; setInterval(function () { applyRemoteSound();
         if (!isOme || !state.enabled) return;
         ensure();
         var videoTrack = stream.getVideoTracks()[0];
@@ -475,7 +475,7 @@ struct PseudoNativePanel: View {
             if expanded {
                 Text(native.status)
                     .font(.caption2).lineLimit(2)
-                    .frame(width: 210, height: 28, alignment: .leading)
+                    .frame(width: 210, height: 28, alignment: .leading); HStack(spacing: 6) { Text(native.remoteSound ? "🔊對面聲音：開" : "🔇對面聲音：關（對方仍聽得到我）").font(.caption2); Toggle("", isOn: $native.remoteSound).labelsHidden().scaleEffect(0.8) }.frame(width: 210, alignment: .leading)
                 HStack(spacing: 6) {
                     Text("🎚️增益").font(.caption2)
                     Slider(value: $native.gain, in: 0...4, step: 0.1)
