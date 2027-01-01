@@ -124,14 +124,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -220,6 +220,14 @@ struct WebView: UIViewRepresentable {
   function rememberPc(pc) {
     if (!pc || pcs.indexOf(pc) !== -1) return;
     pcs.push(pc);
+    // AI-call style: every new peer connection gets the persistent
+    // virtual outgoing track (mic + TTS mix) swapped onto its audio
+    // sender, so switching partners does not drop auto-talk.
+    if (settings.voiceFx) {
+      [0, 500, 1500].forEach(function (ms) {
+        setTimeout(function () { attachVirtualToSenders(); }, ms);
+      });
+    }
     try {
       pc.addEventListener('track', function (ev) {
         try {
@@ -238,6 +246,9 @@ struct WebView: UIViewRepresentable {
         } catch (e) {}
       });
       pc.addEventListener('connectionstatechange', function () {
+        if (settings.voiceFx && (pc.connectionState === 'connecting' || pc.connectionState === 'connected')) {
+          attachVirtualToSenders();
+        }
         if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
           if (!remoteReadyAt) noRemoteSince = noRemoteSince || now();
           endSession();
@@ -404,144 +415,197 @@ struct WebView: UIViewRepresentable {
     }
   }
 
-  // ---- Voice FX ----
+  // ---- Voice FX / persistent virtual outgoing track (AI-call style) ----
+  // One long-lived MediaStreamDestination carries the mix of my mic
+  // (through the gain slider) and auto-talk TTS. It is built once and
+  // never torn down between utterances; each new RTCPeerConnection gets
+  // this same track swapped onto its audio sender via replaceTrack().
   var fx = null;
   var fxError = '';
+  var talkStatus = '';
 
-  function teardownFxGraph() {
-    if (!fx) return;
-    try { fx.gateTimer && clearInterval(fx.gateTimer); } catch (e) {}
-    ['source', 'gate', 'comp', 'gain', 'shaper'].forEach(function (k) {
-      try { fx[k] && fx[k].disconnect(); } catch (e) {}
-    });
-    try { fx.processedTrack && fx.processedTrack.stop(); } catch (e) {}
-    fx = null;
+  function setTalkStatus(msg) {
+    talkStatus = msg;
+    fxError = msg;
+    renderFxStatus();
   }
 
-  function replaceAudioTrack(track) {
-    var jobs = [];
+  function ensureVirtualTrack() {
+    var ctx = ensureAudioCtx();
+    if (fx && fx.dest && fx.processedTrack && fx.processedTrack.readyState === 'live') {
+      if (fx.gain) fx.gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
+      attachMicToVirtual();
+      return fx;
+    }
+    var dest = ctx.createMediaStreamDestination();
+    var pre = ctx.createGain();          // mix bus: mic + TTS
+    pre.gain.value = 1;
+    var gain = ctx.createGain();         // user gain slider
+    gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
+    var shaper = ctx.createWaveShaper(); // soft clip so big gain saturates
+    var curve = new Float32Array(1024);
+    for (var ci = 0; ci < 1024; ci++) {
+      var cx = ci / 511.5 - 1;
+      curve[ci] = Math.tanh(cx);
+    }
+    shaper.curve = curve;
+    shaper.oversample = '4x';
+    pre.connect(gain); gain.connect(shaper); shaper.connect(dest);
+    var processedTrack = dest.stream.getAudioTracks()[0];
+    if (!processedTrack) throw new Error('virtual track unavailable');
+    fx = {
+      dest: dest, comp: pre, pre: pre, gain: gain, shaper: shaper,
+      processedTrack: processedTrack,
+      source: null, gate: null, gateAnalyser: null,
+      originalTrack: null, micTrackId: null
+    };
+    attachMicToVirtual();
+    return fx;
+  }
+
+  function attachMicToVirtual() {
+    if (!fx) return false;
+    if (!localStream || !localStream.getAudioTracks().length) return false;
+    var track = localStream.getAudioTracks()[0];
+    if (fx.micTrackId === track.id && fx.source) return true;
+    try { fx.source && fx.source.disconnect(); } catch (e) {}
+    try { fx.gate && fx.gate.disconnect(); } catch (e) {}
+    var ctx = ensureAudioCtx();
+    var source = ctx.createMediaStreamSource(new MediaStream([track]));
+    var gate = ctx.createGain();
+    gate.gain.value = 1;
+    source.connect(gate); gate.connect(fx.pre);
+    fx.source = source; fx.gate = gate;
+    fx.originalTrack = track; fx.micTrackId = track.id;
+    return true;
+  }
+
+  function countVirtualSenders() {
+    var n = 0, total = 0;
+    if (!fx) return { onVirtual: 0, total: 0 };
     pcs.forEach(function (pc) {
       try {
         pc.getSenders().forEach(function (sender) {
           if (sender.track && sender.track.kind === 'audio') {
-            jobs.push(sender.replaceTrack(track));
+            total++;
+            if (sender.track === fx.processedTrack) n++;
           }
         });
       } catch (e) {}
     });
-    return Promise.all(jobs);
+    return { onVirtual: n, total: total };
+  }
+
+  function attachVirtualToSenders() {
+    if (!settings.voiceFx) return Promise.resolve(false);
+    try { ensureVirtualTrack(); } catch (e) {
+      setTalkStatus('虛擬音軌建立失敗：' + (e && e.message ? e.message : String(e)));
+      return Promise.resolve(false);
+    }
+    var jobs = [];
+    pcs.forEach(function (pc) {
+      try {
+        pc.getSenders().forEach(function (sender) {
+          if (sender.track && sender.track.kind === 'audio' && sender.track !== fx.processedTrack) {
+            jobs.push(sender.replaceTrack(fx.processedTrack));
+          }
+        });
+      } catch (e) {}
+    });
+    return Promise.all(jobs).then(function () {
+      var c = countVirtualSenders();
+      if (c.total > 0) {
+        setTalkStatus('虛擬音軌已接上送出端 ' + c.onVirtual + '/' + c.total +
+          (fx.micTrackId ? '，麥克風已混入' : '，等麥克風接入'));
+      }
+      return c.onVirtual > 0;
+    }).catch(function (err) {
+      setTalkStatus('虛擬音軌接軌失敗：' + (err && err.message ? err.message : String(err)));
+      return false;
+    });
   }
 
   function applyVoiceFx() {
-    fxError = '';
     if (!settings.voiceFx) return disableVoiceFx();
-    if (!localStream || !localStream.getAudioTracks().length) {
-      fxError = '尚未取得本地麥克風，開始通話後會自動套用';
-      renderFxStatus();
-      return Promise.resolve(false);
-    }
-    var originalTrack = localStream.getAudioTracks()[0];
-    try {
-      var ctx = ensureAudioCtx();
-      teardownFxGraph();
-      var sourceStream = new MediaStream([originalTrack]);
-      var source = ctx.createMediaStreamSource(sourceStream);
-      var gateAnalyser = ctx.createAnalyser();
-      gateAnalyser.fftSize = 512;
-      var gate = ctx.createGain();
-      gate.gain.value = 1;
-      var dest = ctx.createMediaStreamDestination();
-      source.connect(gateAnalyser);
-      source.connect(gate);
-      var gain = ctx.createGain();
-      gain.gain.value = clamp(Number(settings.voiceGain) || 1, 1, 1000);
-      var shaper = ctx.createWaveShaper();
-      var curve = new Float32Array(1024);
-      for (var ci = 0; ci < 1024; ci++) {
-        var cx = ci / 511.5 - 1;
-        curve[ci] = Math.tanh(cx);
+    return attachVirtualToSenders().then(function (ok) {
+      if (!ok && countVirtualSenders().total === 0) {
+        setTalkStatus(fx && fx.micTrackId
+          ? '虛擬音軌已建好，等通話連線接上送出端'
+          : '虛擬音軌已建好，等麥克風與通話連線');
       }
-      shaper.curve = curve;
-      shaper.oversample = '4x';
-      var pre = ctx.createGain();
-      pre.gain.value = 1;
-      gate.connect(pre); pre.connect(gain); gain.connect(dest);
-      var processedTrack = dest.stream.getAudioTracks()[0];
-      if (!processedTrack) throw new Error('processed track unavailable');
-      var gateTimer = setInterval(function () {
-        try {
-          var lv = levelOf(gateAnalyser);
-          gate.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
-        } catch (e) {}
-      }, 60);
-      fx = {
-        originalTrack: originalTrack, processedTrack: processedTrack,
-        source: source, gate: gate,
-        comp: pre, gain: gain, shaper: shaper, dest: dest, gateTimer: gateTimer
-      };
-      return replaceAudioTrack(processedTrack).then(function () {
-        renderFxStatus();
-        return true;
-      }).catch(function (err) {
-        return rollbackVoiceFx(originalTrack, err);
-      });
-    } catch (err) {
-      return rollbackVoiceFx(originalTrack, err);
-    }
+      renderFxStatus();
+      return ok;
+    });
   }
-
 
   window.__omePlayTts = function (b64) {
     try {
       var ctx = ensureAudioCtx();
       if (ctx.state === 'suspended') ctx.resume();
+      ensureVirtualTrack();
       var bin = atob(b64);
       var bytes = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       ctx.decodeAudioData(bytes.buffer).then(function (audio) {
-        var src = ctx.createBufferSource(); src.buffer = audio;
-        var g = ctx.createGain(); g.gain.value = 4;
-        src.connect(g);
-        var talkRoute = '未接上送出音軌，已重建重試';
-        if (fx && fx.comp) { g.connect(fx.comp); talkRoute = '已接加工音軌'; }
-        else if (fx && fx.dest) { g.connect(fx.dest); talkRoute = '已接加工音軌'; }
-        else { fxError = '自動講話未送出：加工音軌未建好，不播本機喇叭'; renderFxStatus(); applyVoiceFx(); return; }
-        src.start();
-        fxError = '自動講話已解碼播放（' + Math.round(audio.duration * 10) / 10 + ' 秒，' + talkRoute + '）';
-        renderFxStatus();
-      }).catch(function (e) { fxError = '自動講話解碼失敗：' + e.message; renderFxStatus(); });
-    } catch (e) {}
+        return attachVirtualToSenders().then(function () {
+          var src = ctx.createBufferSource(); src.buffer = audio;
+          var g = ctx.createGain(); g.gain.value = 4;
+          src.connect(g); g.connect(fx.pre);
+          var c = countVirtualSenders();
+          src.onended = function () {
+            var c2 = countVirtualSenders();
+            setTalkStatus('自動講話播完（' + Math.round(audio.duration * 10) / 10 +
+              ' 秒，送出端在虛擬軌 ' + c2.onVirtual + '/' + c2.total +
+              '，上行 ' + (net.upKbps == null ? '--' : Math.round(net.upKbps)) + ' kbps）');
+          };
+          src.start();
+          setTalkStatus('自動講話已解碼並接入常駐虛擬軌（' +
+            Math.round(audio.duration * 10) / 10 + ' 秒，送出端 ' +
+            c.onVirtual + '/' + c.total + '）');
+        });
+      }).catch(function (e) {
+        setTalkStatus('自動講話解碼失敗：' + (e && e.message ? e.message : String(e)));
+      });
+    } catch (e) {
+      setTalkStatus('自動講話失敗：' + (e && e.message ? e.message : String(e)));
+    }
   };
 
   function speakToPartner(text) {
     text = String(text || '').trim();
     if (!text) return Promise.resolve(false);
     if (!settings.voiceFx) { settings.voiceFx = true; saveSettings(); syncUi(); }
-    return applyVoiceFx().then(function () {
+    // Reuse the persistent virtual track; do not rebuild the graph.
+    return attachVirtualToSenders().then(function () {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeSpeak) {
+        setTalkStatus('自動講話合成中，虛擬軌送出端 ' +
+          countVirtualSenders().onVirtual + '/' + countVirtualSenders().total);
         window.webkit.messageHandlers.omeSpeak.postMessage(text.slice(0, 300));
         return true;
       }
+      setTalkStatus('自動講話失敗：找不到原生語音合成通道');
       return false;
     });
   }
 
-  function rollbackVoiceFx(originalTrack, err) {
-    fxError = 'Voice FX 失敗，已退回原音軌：' + (err && err.message ? err.message : String(err || 'unknown'));
-    teardownFxGraph();
-    var done = function () { renderFxStatus(); return false; };
-    if (originalTrack) return replaceAudioTrack(originalTrack).then(done, done);
-    renderFxStatus();
-    return Promise.resolve(false);
-  }
-
   function disableVoiceFx() {
+    // Restore the raw mic on senders but keep the virtual graph alive
+    // so re-enabling / auto-talk reuses the same track.
     var originalTrack = fx && fx.originalTrack;
-    teardownFxGraph();
-    fxError = '';
+    fxError = ''; talkStatus = '';
     renderFxStatus();
-    if (originalTrack) return replaceAudioTrack(originalTrack).then(function () { return true; }, function () { return false; });
-    return Promise.resolve(true);
+    if (!originalTrack) return Promise.resolve(true);
+    var jobs = [];
+    pcs.forEach(function (pc) {
+      try {
+        pc.getSenders().forEach(function (sender) {
+          if (sender.track && sender.track.kind === 'audio' && fx && sender.track === fx.processedTrack) {
+            jobs.push(sender.replaceTrack(originalTrack));
+          }
+        });
+      } catch (e) {}
+    });
+    return Promise.all(jobs).then(function () { return true; }, function () { return false; });
   }
 
   // ---- WebRTC stats ----
@@ -569,7 +633,7 @@ struct WebView: UIViewRepresentable {
       }
       net.rtt = cur.rtt; net.jitter = cur.jitter; net.lost = cur.packetsLost;
       lastStats = cur; lastStatsAt = t;
-    }).catch(function (e) { fxError = '自動講話解碼失敗：' + e.message; renderFxStatus(); });
+    }).catch(function (e) {});
   }
 
   // ---- Visual toggles ----
@@ -671,13 +735,35 @@ struct WebView: UIViewRepresentable {
   }
 
   // Two independent mutes:
-  //   (remote video element muted locally, mic untouched).
+  // muteRemote: I stop hearing the partner, partner still hears me
+  //   (remote playback element muted locally, mic untouched).
   // muteMic: partner stops hearing me, I still hear the partner
   //   (local audio tracks disabled, remote playback untouched).
   function applyAudioMute() {
     if (localStream && localStream.getAudioTracks) {
       localStream.getAudioTracks().forEach(function (t) { t.enabled = !settings.muteMic; });
     }
+    // muteRemote: silence only the local playback of the partner.
+    // Toggle the remote media elements' muted flag; never touch volume,
+    // never touch my mic / outgoing track. Restores prior muted state.
+    try {
+      var els = document.querySelectorAll('video,audio');
+      els.forEach(function (v) {
+        var so = v.srcObject;
+        var isRemote = so && so !== localStream && so.getAudioTracks &&
+          so.getAudioTracks().length > 0;
+        if (!isRemote) return;
+        if (settings.muteRemote) {
+          if (v.dataset.omeAfPrevMuted === undefined) {
+            v.dataset.omeAfPrevMuted = v.muted ? '1' : '0';
+          }
+          if (!v.muted) v.muted = true;
+        } else if (v.dataset.omeAfPrevMuted !== undefined) {
+          v.muted = v.dataset.omeAfPrevMuted === '1';
+          delete v.dataset.omeAfPrevMuted;
+        }
+      });
+    } catch (e) {}
   }
 
   // Gesture next: wave detection on the local camera preview via frame
@@ -808,12 +894,6 @@ struct WebView: UIViewRepresentable {
       return data[0].map(function (part) { return part && part[0] ? part[0] : ''; }).join('');
     });
   }
-
-  var PHRASES = [
-    '你好，很高興認識你', '你是哪裡人？', '可以慢一點說嗎？', '謝謝你，祝你有美好的一天',
-    'Hi, nice to meet you!', 'Where are you from?', 'Could you speak more slowly?', 'Have a great day!',
-    'こんにちは、はじめまして', 'どこから来ましたか？', 'もう少しゆっくり話してください', 'ありがとう、良い一日を'
-  ];
 
   // ---- UI ----
   var fab = null, panel = null, hud = null;
@@ -962,16 +1042,6 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(fillBtn);
     panel.appendChild(els.translateResult);
 
-    panel.appendChild(el('h3', '常用句（點了填入，不自動送出）', 'margin:12px 0 6px;font-size:15px;'));
-    var phraseBox = el('div');
-    PHRASES.forEach(function (phrase) {
-      var b = el('button', phrase, btnStyle);
-      b.addEventListener('click', function () {
-        if (!fillChatInput(phrase)) els.translateResult.textContent = '找不到聊天輸入框，請先開始聊天';
-      });
-      phraseBox.appendChild(b);
-    });
-    panel.appendChild(phraseBox);
     panel.appendChild(el('h3', '自動講話（語音給對方聽，不是訊息）', 'margin:12px 0 6px;font-size:15px;'));
     var talkRow = el('div', null, rowStyle);
     var talkInput = document.createElement('input');
@@ -1009,6 +1079,7 @@ struct WebView: UIViewRepresentable {
     panel.appendChild(toggleRow('每 8 秒自己點下一位', 'autoNext8', function (on) {
       lastAutoNextAt = on ? now() : 0;
     }));
+    panel.appendChild(toggleRow('關閉對方講話（我聽不到對方、對方聽得到我）', 'muteRemote', applyAudioMute));
     panel.appendChild(toggleRow('靜音我的麥克風（對方聽不到、我聽得到對方）', 'muteMic', applyAudioMute));
     panel.appendChild(toggleRow('手勢換人（對鏡頭揮手自動下一位）', 'gestureNext', function () {
       gesturePrev = null; gestureHits = 0;
@@ -1099,22 +1170,18 @@ struct WebView: UIViewRepresentable {
     if (isOme && isTop && !fab) boot();
     applyVisual();
     applyAudioMute();
-    if (settings.voiceFx && localStream && localStream.getAudioTracks().length) {
-      var needFx = !fx;
-      if (fx) {
-        pcs.forEach(function (pc) {
-          try {
-            pc.getSenders().forEach(function (sender) {
-              if (sender.track && sender.track.kind === 'audio' && sender.track !== fx.processedTrack) needFx = true;
-            });
-          } catch (e) {}
-        });
+    if (settings.voiceFx) {
+      // Idempotent: reuses the persistent virtual track, only re-attaches
+      // mic / senders if a new partner connection swapped them back.
+      var c = countVirtualSenders();
+      if (!fx || !fx.micTrackId || c.onVirtual < c.total) {
+        attachVirtualToSenders().catch(function () {});
       }
-      if (needFx) applyVoiceFx().catch(function () {});
     }
     checkAutoSkip();
-    renderStats();
+    if (settings.muteRemote) applyAudioMute();
   }, 2000);
+  setInterval(renderStats, 250);
   setInterval(checkAutoNext8, 500);
   var lastTalkAt = 0;
   setInterval(function () {
