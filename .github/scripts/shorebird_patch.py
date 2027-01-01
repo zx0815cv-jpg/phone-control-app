@@ -35,6 +35,6 @@ print('lldb diagnostics patched')
 
 # diagnostic: print ObjectPool entry_bits on unknown entry type
 p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
-s=s.replace("'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)","'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n        subprocess.run(['python3','-c',\"import pathlib; q=pathlib.Path('runtime/vm/app_snapshot.cc'); t=q.read_text(); a,b=t.split('LinkNativeCallEntry',1);import re; a=re.sub('FATAL..Unexpected snapshot behavior.*snapshot_behavior.;','entry.raw_value_=0; continue;',a); b=b.replace('UNREACHABLE();','entry.raw_obj_=d.ReadRef(); break;',1);t=a+'LinkNativeCallEntry'+b;q.write_text(t)\"],cwd=clonedir,check=True)")
+s=s.replace("'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)","'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n        subprocess.run(['python3','-c',\"import pathlib; q=pathlib.Path('runtime/vm/app_snapshot.cc'); t=q.read_text(); a,b=t.split('LinkNativeCallEntry',1);import re; a=re.sub('FATAL..Unexpected snapshot behavior.*snapshot_behavior.;','entry.raw_value_=0; continue;',a); b=b.replace('UNREACHABLE();','entry.raw_value_=d.Read<intptr_t>(); break;',1);t=a+'LinkNativeCallEntry'+b;q.write_text(t)\"],cwd=clonedir,check=True)")
 p.write_text(s)
 print('entry_bits diag patched', 'entry_bits' in s)
