@@ -23,6 +23,7 @@ jobs:
     # isolate_* from Isolate symbols, rename macro-clashing constants.
     runs-on: macos-26
     timeout-minutes: 180
+    env: {ACTIONS_STEP_DEBUG: 'true', ACTIONS_RUNNER_DEBUG: 'true'}
     steps:
       - name: Show runner image and select latest Xcode
         run: |
