@@ -2054,7 +2054,7 @@ extension WKWebView {
     @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         if AudioMixInterceptor.jsInjectionEnabled {
             configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.addUserScript(WKUserScript(
-                source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection,
+                source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection + RemoteRawAudio.jsInjection,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false))
         }
@@ -2494,6 +2494,120 @@ enum AutoTalkStack {
           if (mh && mh.omeSpeak) mh.omeSpeak.postMessage(lastText.slice(0, 300));
         } catch (e) {}
       }, 500);
+    })();
+    """
+}
+
+
+// MARK: - Partner voice: completely unprocessed
+// The partner's voice must be heard at its real volume and quality:
+//  - remote media elements are forced to volume = 1 and muted = false,
+//    unless the user turned on the existing muteRemote switch;
+//  - no WebAudio analyser (or any node) is connected to the remote stream
+//    here (the all-features code already leaves remoteAnalyser = null);
+//  - the native session preset already uses .defaultToSpeaker so playback
+//    goes to the loudspeaker;
+//  - partner level statistics come from RTCPeerConnection.getStats()
+//    inbound-rtp audioLevel / totalAudioEnergy, i.e. the real received
+//    values, shown in a small HUD. Nothing here touches the partner's
+//    audio samples, gain, EQ or dynamics.
+enum RemoteRawAudio {
+    static let jsInjection = """
+    (function () {
+      if (window.__omeRemoteRawInstalled) return;
+      window.__omeRemoteRawInstalled = true;
+      var pcs = [];
+      try {
+        var PrevPC = window.RTCPeerConnection;
+        if (PrevPC && !PrevPC.__omeRemoteRawWrapped) {
+          var WrappedPC = function () {
+            var pc = Reflect.construct(PrevPC, arguments, WrappedPC);
+            if (pcs.indexOf(pc) === -1) pcs.push(pc);
+            return pc;
+          };
+          WrappedPC.prototype = PrevPC.prototype;
+          Object.setPrototypeOf(WrappedPC, PrevPC);
+          WrappedPC.__omeRemoteRawWrapped = true;
+          window.RTCPeerConnection = WrappedPC;
+          if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = WrappedPC;
+        }
+      } catch (e) {}
+      function muteRemoteOn() {
+        try {
+          var s = JSON.parse(localStorage.getItem('omeAllFeatures.settings.v1') || '{}');
+          return !!s.muteRemote;
+        } catch (e) { return false; }
+      }
+      function remoteTrackIds() {
+        var ids = {};
+        pcs.forEach(function (pc) {
+          try {
+            pc.getReceivers().forEach(function (r) {
+              if (r.track && r.track.kind === 'audio') ids[r.track.id] = true;
+            });
+          } catch (e) {}
+        });
+        return ids;
+      }
+      function enforceRawPlayback() {
+        var ids = remoteTrackIds();
+        var muted = muteRemoteOn();
+        try {
+          document.querySelectorAll('video,audio').forEach(function (v) {
+            var so = v.srcObject;
+            if (!so || !so.getAudioTracks) return;
+            var isRemote = so.getAudioTracks().some(function (t) { return ids[t.id]; });
+            if (!isRemote) return;
+            if (v.volume !== 1) v.volume = 1;
+            if (v.muted !== muted) v.muted = muted;
+          });
+        } catch (e) {}
+      }
+      var hud = null;
+      function buildHud() {
+        if (hud || !document.body) return;
+        hud = document.createElement('div');
+        hud.style.cssText = 'position:fixed;left:8px;bottom:210px;z-index:2147483646;background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.5;padding:8px 10px;border-radius:10px;max-width:78vw;';
+        hud.textContent = '對方真實音量：等待連線（原聲不加工，volume=1）';
+        document.body.appendChild(hud);
+      }
+      var last = null;
+      function updateStats() {
+        var pc = pcs.filter(function (p) { return p.connectionState !== 'closed'; })[0] || pcs[0];
+        if (!pc || !pc.getStats || !hud) return;
+        pc.getStats().then(function (report) {
+          var cur = { audioLevel: 0, totalAudioEnergy: 0, packets: 0, bytes: 0, jitter: null, t: Date.now(), found: false };
+          report.forEach(function (s) {
+            var kind = s.kind || s.mediaType;
+            if (s.type === 'inbound-rtp' && kind === 'audio') {
+              cur.found = true;
+              if (typeof s.audioLevel === 'number') cur.audioLevel = Math.max(cur.audioLevel, s.audioLevel);
+              cur.totalAudioEnergy += s.totalAudioEnergy || 0;
+              cur.packets += s.packetsReceived || 0;
+              cur.bytes += s.bytesReceived || 0;
+              if (typeof s.jitter === 'number') cur.jitter = s.jitter;
+            }
+          });
+          if (!cur.found) return;
+          var kbps = '--', dEnergy = '--';
+          if (last && cur.t > last.t) {
+            kbps = Math.max(0, (cur.bytes - last.bytes) * 8 / ((cur.t - last.t) / 1000) / 1000).toFixed(1);
+            dEnergy = (cur.totalAudioEnergy - last.totalAudioEnergy).toFixed(5);
+          }
+          var db = cur.audioLevel > 0.0001 ? (20 * Math.log10(cur.audioLevel)).toFixed(1) + ' dB' : '-inf dB';
+          hud.textContent = '對方真實音量（原聲不加工）：inbound audioLevel ' +
+            cur.audioLevel.toFixed(3) + '（' + db + '），totalAudioEnergy +' + dEnergy +
+            '/s，下行音訊 ' + kbps + ' kbps，封包 ' + cur.packets +
+            (cur.jitter != null ? '，jitter ' + Math.round(cur.jitter * 1000) + ' ms' : '') +
+            (muteRemoteOn() ? '，靜音開關開' : '，volume=1 未靜音');
+          last = cur;
+        }).catch(function () {});
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildHud);
+      else buildHud();
+      setInterval(buildHud, 2000);
+      setInterval(enforceRawPlayback, 500);
+      setInterval(updateStats, 1000);
     })();
     """
 }
