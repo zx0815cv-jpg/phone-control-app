@@ -5,8 +5,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 @main
-struct PhoneControlApp: App { init() { AudioMixInterceptor.install(); NativePermissionRequester.requestAtLaunch() }
-    var body: some Scene {
+struct PhoneControlApp: App { init() { AudioMixInterceptor.install(); NativePermissionRequester.requestAtLaunch() ; PseudoNative.install() }   var body: some Scene {
         WindowGroup {
             ContentView()
         }
@@ -20,7 +19,7 @@ struct ContentView: View {
         ZStack(alignment: .bottomTrailing) {
             WebView(store: store)
                 .ignoresSafeArea()
-
+            PseudoNativePanel()
             HStack(spacing: 10) {
                 Button("下一位") { store.next() }
             }
