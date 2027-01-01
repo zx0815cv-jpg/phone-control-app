@@ -5,7 +5,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 @main
-struct PhoneControlApp: App { init() { AudioMixInterceptor.install(); NativePermissionRequester.requestAtLaunch() ; PseudoNative.install() }   var body: some Scene {
+struct PhoneControlApp: App { init() { AudioMixInterceptor.install(); NativePermissionRequester.requestAtLaunch() ; PseudoNative.install() }   ; var body: some Scene {
         WindowGroup {
             ContentView()
         }
@@ -1777,7 +1777,7 @@ enum AudioMixInterceptor {
     static var watchdogEnabled: Bool { flag("omeAudioMix.watchdogTimer") }
     static var jsInjectionEnabled: Bool { flag("omeAudioMix.jsInjection") }
 
-    private static var installed = false; static var swizzleVerified = false; static var lastStatusText = "🎵音樂共存：檢查中"; static func statusText() -> String { let s = AVAudioSession.sharedInstance(); let cat: String; switch s.category { case .playAndRecord: cat = "播放錄音"; case .playback: cat = "播放"; case .record: cat = "錄音"; case .ambient: cat = "環境"; case .soloAmbient: cat = "獨占環境"; case .multiRoute: cat = "多路徑"; default: cat = s.category.rawValue }; let mode = s.mode == .default ? "預設" : (s.mode == .voiceChat ? "語音聊天" : (s.mode == .videoChat ? "視訊聊天" : s.mode.rawValue)); let text = "🎵音樂共存：類別 " + cat + "／模式 " + mode + "／混音 " + (s.categoryOptions.contains(.mixWithOthers) ? "開" : "關") + "／壓低其他 " + (s.categoryOptions.contains(.duckOthers) ? "開" : "關") + "／攔截 " + (swizzleVerified ? "已安裝" : "未確認") + "／其他音訊 " + (s.isOtherAudioPlaying ? "播放中" : "無") + "／次要音訊 " + (s.secondaryAudioShouldBeSilencedHint ? "應靜音" : "可播"); lastStatusText = text; return text } static func pushStatus(to webView: WKWebView?) { let text = statusText(); guard let webView = webView, let data = try? JSONSerialization.data(withJSONObject: [text]), let json = String(data: data, encoding: .utf8) else { return }; DispatchQueue.main.async { webView.evaluateJavaScript("window.__omeAudioStatus && window.__omeAudioStatus(" + json + "[0])", completionHandler: nil) } } 
+    private static var installed = false; static var swizzleVerified = false; static var lastStatusText = "🎵音樂共存：檢查中"; ; static func statusText() -> String { let s = AVAudioSession.sharedInstance(); let cat: String; switch s.category { case .playAndRecord: cat = "播放錄音"; case .playback: cat = "播放"; case .record: cat = "錄音"; case .ambient: cat = "環境"; case .soloAmbient: cat = "獨占環境"; case .multiRoute: cat = "多路徑"; default: cat = s.category.rawValue }; let mode = s.mode == .default ? "預設" : (s.mode == .voiceChat ? "語音聊天" : (s.mode == .videoChat ? "視訊聊天" : s.mode.rawValue)); let text = "🎵音樂共存：類別 " + cat + "／模式 " + mode + "／混音 " + (s.categoryOptions.contains(.mixWithOthers) ? "開" : "關") + "／壓低其他 " + (s.categoryOptions.contains(.duckOthers) ? "開" : "關") + "／攔截 " + (swizzleVerified ? "已安裝" : "未確認") + "／其他音訊 " + (s.isOtherAudioPlaying ? "播放中" : "無") + "／次要音訊 " + (s.secondaryAudioShouldBeSilencedHint ? "應靜音" : "可播"); lastStatusText = text; return text } static func pushStatus(to webView: WKWebView?) { let text = statusText(); guard let webView = webView, let data = try? JSONSerialization.data(withJSONObject: [text]), let json = String(data: data, encoding: .utf8) else { return }; DispatchQueue.main.async { webView.evaluateJavaScript("window.__omeAudioStatus && window.__omeAudioStatus(" + json + "[0])", completionHandler: nil) } } 
     private static var isReapplying = false
     private static var watchdog: Timer?
     private static var observers: [NSObjectProtocol] = []
@@ -2049,7 +2049,7 @@ extension AVAudioSession {
     }
 }
 
-final class AudioMixMessageHandler: NSObject, WKScriptMessageHandler { static let shared = AudioMixMessageHandler(); func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) { let phase = String(describing: message.body); if phase == "巡檢" { AudioMixInterceptor.reapplyPreserving(reason: phase) } else { AudioMixInterceptor.applyPreset(reason: phase); for delay in [0.3, 1.0, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { AudioMixInterceptor.reapplyPreserving(reason: phase + "/重套"); AudioMixInterceptor.pushStatus(to: message.webView) } } }; AudioMixInterceptor.pushStatus(to: message.webView) } } extension WKWebView {
+final class AudioMixMessageHandler: NSObject, WKScriptMessageHandler { static let shared = AudioMixMessageHandler(); func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) { let phase = String(describing: message.body); if phase == "巡檢" { AudioMixInterceptor.reapplyPreserving(reason: phase) } else { AudioMixInterceptor.applyPreset(reason: phase); for delay in [0.3, 1.0, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { AudioMixInterceptor.reapplyPreserving(reason: phase + "/重套"); AudioMixInterceptor.pushStatus(to: message.webView) } } }; AudioMixInterceptor.pushStatus(to: message.webView) } } ; extension WKWebView {
     @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         if AudioMixInterceptor.jsInjectionEnabled {
             configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.add(AudioMixMessageHandler.shared, name: "omeAudioMix"); configuration.userContentController.addUserScript(WKUserScript(
