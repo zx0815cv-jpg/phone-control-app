@@ -20,3 +20,15 @@ assert marker in s, 'marker missing'
 s=s.replace(marker,ins+marker,1)
 p.write_text(s)
 print('shorebird patch script done')
+
+# lldb backtrace diagnostics on blutter binary failure (SIGBUS etc.)
+p=pathlib.Path('blutter/blutter.py'); s=p.read_text()
+old="subprocess.run([input.blutter_file, '-i', input.libapp_path, '-o', input.outdir], check=True)"
+new=("r=subprocess.run([input.blutter_file, '-i', input.libapp_path, '-o', input.outdir])\n"
+"    if r.returncode != 0:\n"
+"        print(f'blutter binary failed rc={r.returncode}; rerunning under lldb for backtrace', flush=True)\n"
+"        subprocess.run(['lldb','--batch','-o','process handle SIGBUS -n true -p true -s true','-o','process handle SIGSEGV -n true -p true -s true','-o','run','-o','bt all','-o','register read','-o','disassemble --pc','-o','image list','--',input.blutter_file,'-i',input.libapp_path,'-o',input.outdir])\n"
+"        raise SystemExit(r.returncode)")
+print('lldb patch found', old in s)
+s=s.replace(old,new,1); p.write_text(s)
+print('lldb diagnostics patched')
