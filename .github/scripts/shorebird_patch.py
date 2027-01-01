@@ -35,6 +35,6 @@ print('lldb diagnostics patched')
 
 # diagnostic: print ObjectPool entry_bits on unknown entry type
 p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
-s=s.replace("'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)","'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n        subprocess.run(['python3','-c',\"import pathlib; q=pathlib.Path('runtime/vm/app_snapshot.cc'); t=q.read_text(); a,b=t.split('entry_bits',1);b=b.replace('UNREACHABLE();','FATAL(\\\"unknown ObjectPool entry_bits=%lld\\\", (long long)entry_bits);',1);t=a+'entry_bits'+b;q.write_text(t)\"],cwd=clonedir,check=True)")
+s=s.replace("'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)","'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n        subprocess.run(['python3','-c',\"import pathlib; q=pathlib.Path('runtime/vm/app_snapshot.cc'); t=q.read_text(); a,b=t.split('kNativeFunction',1);b=b.replace('UNREACHABLE();','FATAL(\\\"unknown ObjectPool entry_bits=%lld\\\", (long long)entry_bits);',1);t=a+'kNativeFunction'+b;q.write_text(t)\"],cwd=clonedir,check=True)")
 p.write_text(s)
 print('entry_bits diag patched', 'entry_bits' in s)
