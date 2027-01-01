@@ -2053,8 +2053,8 @@ extension AVAudioSession {
 extension WKWebView {
     @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         if AudioMixInterceptor.jsInjectionEnabled {
-            configuration.userContentController.addUserScript(WKUserScript(
-                source: AudioMixInterceptor.jsInjection,
+            configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.addUserScript(WKUserScript(
+                source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false))
         }
@@ -2174,4 +2174,326 @@ extension WebView.Coordinator {
             decisionHandler(granted ? .grant : .deny)
         }
     }
+}
+
+
+// MARK: - Auto-talk stacked delivery + uplink verification
+// The existing all-features JS already synthesizes TTS natively (omeSpeak ->
+// window.__omePlayTts) and mixes it into its virtual track, but that path
+// alone was not reliably reaching the partner and its HUD could not prove
+// delivery. This layer stacks on top, independently switchable in its HUD:
+//  1. JS: wraps RTCPeerConnection (outer), saves every audio sender, mixes
+//     mic + decoded TTS into its own MediaStreamDestination track and
+//     replaceTrack()s it onto the senders; verifies with getStats that
+//     outbound audio packets/bytes grow and remote-inbound packets rise,
+//     showing uplink audio kbps + packet deltas in the HUD. It only claims
+//     "partner receiving" when remote-inbound actually increases.
+//  2. Native backup: AVSpeechSynthesizer speaks aloud through the speaker
+//     with mic input gain maxed, so the mic picks it up and sends it.
+//  3. SpeechSynthesis fallback if the native WAV never arrives.
+//  4. Repeat playback with adjustable interval, independent switch.
+// Switches persist in localStorage (omeAutoTalkStack.*), defaults: stack ON,
+// native backup ON, repeat OFF (the panel's own repeat already exists).
+final class AutoTalkNativeBackup: NSObject, WKScriptMessageHandler {
+    static let shared = AutoTalkNativeBackup()
+    private let synthesizer = AVSpeechSynthesizer()
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        let text: String
+        if let body = message.body as? [String: Any], let t = body["text"] as? String {
+            text = t
+        } else if let t = message.body as? String {
+            text = t
+        } else {
+            return
+        }
+        guard !text.isEmpty else { return }
+        NSLog("[ome-autotalk] native aloud backup: %@", text)
+        AudioMixInterceptor.applyPreset(reason: "autoTalkNativeBackup")
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.overrideOutputAudioPort(.speaker)
+        } catch {
+            NSLog("[ome-autotalk] speaker override failed: %@", String(describing: error))
+        }
+        if session.isInputGainSettable {
+            do {
+                try session.setInputGain(1.0)
+            } catch {
+                NSLog("[ome-autotalk] setInputGain failed: %@", String(describing: error))
+            }
+        }
+        let utterance = AVSpeechUtterance(string: String(text.prefix(300)))
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-TW")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.volume = 1.0
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        synthesizer.speak(utterance)
+    }
+}
+
+enum AutoTalkStack {
+    static let jsInjection = """
+    (function () {
+      if (window.__omeAutoTalkStackInstalled) return;
+      window.__omeAutoTalkStackInstalled = true;
+      function lsGet(k, d) { try { var v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } }
+      function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+      var cfg = {
+        enabled: lsGet('omeAutoTalkStack.enabled', '1') === '1',
+        nativeBackup: lsGet('omeAutoTalkStack.nativeBackup', '1') === '1',
+        repeat: lsGet('omeAutoTalkStack.repeat', '0') === '1',
+        intervalSec: Math.max(2, Number(lsGet('omeAutoTalkStack.intervalSec', '10')) || 10)
+      };
+      var pcs = [], micTrack = null, ctx = null, dest = null, mixBus = null;
+      var lastText = '', utteranceSeq = 0, wavArrivedFor = 0, lastRepeatAt = 0;
+      var hud = null, hudStatus = null, hudStats = null;
+      function setStatus(msg) {
+        if (hudStatus) hudStatus.textContent = '自動講話疊加：' + msg;
+        try { console.log('[ome-autotalk]', msg); } catch (e) {}
+      }
+      function ensureCtx() {
+        if (!ctx) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          ctx = new AC();
+          dest = ctx.createMediaStreamDestination();
+          mixBus = ctx.createGain(); mixBus.gain.value = 1;
+          mixBus.connect(dest);
+        }
+        if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+        return ctx;
+      }
+      function mixedTrack() { ensureCtx(); return dest.stream.getAudioTracks()[0]; }
+      var micSource = null, micTrackId = null;
+      function attachMic() {
+        if (!micTrack || micTrack.readyState !== 'live') return false;
+        ensureCtx();
+        if (micTrackId === micTrack.id && micSource) return true;
+        try { micSource && micSource.disconnect(); } catch (e) {}
+        micSource = ctx.createMediaStreamSource(new MediaStream([micTrack]));
+        var g = ctx.createGain(); g.gain.value = 1;
+        micSource.connect(g); g.connect(mixBus);
+        micTrackId = micTrack.id;
+        return true;
+      }
+      function audioSenders() {
+        var out = [];
+        pcs.forEach(function (pc) {
+          try {
+            pc.getSenders().forEach(function (s) {
+              var kind = (s.track && s.track.kind) || (s.getParameters && s.getParameters().codecs && s.getParameters().codecs[0] && s.getParameters().codecs[0].mimeType || '').split('/')[0];
+              if (kind === 'audio') out.push(s);
+            });
+          } catch (e) {}
+        });
+        return out;
+      }
+      function attachToSenders() {
+        var track = mixedTrack();
+        var senders = audioSenders();
+        var jobs = senders.filter(function (s) { return s.track !== track; })
+          .map(function (s) { return s.replaceTrack(track).catch(function () {}); });
+        return Promise.all(jobs).then(function () {
+          var on = audioSenders().filter(function (s) { return s.track === track; }).length;
+          return { on: on, total: senders.length };
+        });
+      }
+      function audioStats() {
+        var pc = pcs.filter(function (p) { return p.connectionState !== 'closed'; })[0] || pcs[0];
+        if (!pc || !pc.getStats) return Promise.resolve(null);
+        return pc.getStats().then(function (report) {
+          var cur = { packets: 0, bytes: 0, remotePackets: 0, hasRemote: false, audioLevel: 0, totalAudioEnergy: 0, t: Date.now() };
+          report.forEach(function (s) {
+            var kind = s.kind || s.mediaType;
+            if (s.type === 'outbound-rtp' && kind === 'audio') {
+              cur.packets += s.packetsSent || 0; cur.bytes += s.bytesSent || 0; if (typeof s.audioLevel === 'number') cur.audioLevel = Math.max(cur.audioLevel, s.audioLevel); cur.totalAudioEnergy += s.totalAudioEnergy || 0;
+            }
+            if (s.type === 'remote-inbound-rtp' && kind === 'audio') {
+              cur.remotePackets += s.packetsReceived || 0; cur.hasRemote = true;
+            }
+          });
+          return cur;
+        }).catch(function () { return null; });
+      }
+      function verifyUplink(before, label) {
+        [1000, 2500].forEach(function (ms) {
+          setTimeout(function () {
+            audioStats().then(function (after) {
+              if (!before || !after) { setStatus(label + '：getStats 無法驗證（未宣稱對方收到）'); return; }
+              var dPackets = after.packets - before.packets;
+              var dBytes = after.bytes - before.bytes;
+              var dt = Math.max(0.1, (after.t - before.t) / 1000);
+              var kbps = Math.max(0, dBytes * 8 / dt / 1000);
+              var dRemote = after.remotePackets - before.remotePackets;
+              var verdict = dPackets > 0
+                ? (after.hasRemote && dRemote > 0 ? '對方接收封包 +' + dRemote + '（已驗證收到）' : '本機已送出，對方接收未驗證')
+                : '音訊封包未增長（未送出）';
+              var dEnergy = after.totalAudioEnergy - before.totalAudioEnergy; var silent = dEnergy < 0.0001; setStatus(label + '：上行音訊 ' + kbps.toFixed(1) + ' kbps，封包 +' + dPackets + '，sender audioLevel ' + before.audioLevel.toFixed(3) + '→' + after.audioLevel.toFixed(3) + '，totalAudioEnergy +' + dEnergy.toFixed(5) + (silent ? '（virtual track 靜音，切原生外放）' : '') + '，' + verdict);
+              if ((dPackets <= 0 || silent) && cfg.nativeBackup && lastText) nativeAloud(lastText, silent ? 'virtual-track-silent' : 'uplink-no-growth');
+            });
+          }, ms);
+        });
+      }
+      function nativeAloud(text, reason) { var nowMs = Date.now(); if (window.__omeLastNativeAt && nowMs - window.__omeLastNativeAt < 6000) return true; window.__omeLastNativeAt = nowMs;
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeAutoTalkNative) {
+            window.webkit.messageHandlers.omeAutoTalkNative.postMessage({ text: text, reason: reason });
+            setStatus('原生外放備援朗讀中（' + reason + '），靠麥克風收音送出');
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      }
+      function speechSynthesisFallback(text) {
+        try {
+          if (!window.speechSynthesis) return false;
+          var u = new SpeechSynthesisUtterance(text);
+          u.lang = 'zh-TW'; u.volume = 1;
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(u);
+          setStatus('SpeechSynthesis 備援朗讀中，靠麥克風收音送出');
+          return true;
+        } catch (e) { return false; }
+      }
+      // Capture peer connections (outer wrap; runs after all-features wrap).
+      try {
+        var PrevPC = window.RTCPeerConnection;
+        if (PrevPC && !PrevPC.__omeAutoTalkWrapped) {
+          var WrappedPC = function () {
+            var pc = Reflect.construct(PrevPC, arguments, WrappedPC);
+            if (pcs.indexOf(pc) === -1) pcs.push(pc);
+            return pc;
+          };
+          WrappedPC.prototype = PrevPC.prototype;
+          Object.setPrototypeOf(WrappedPC, PrevPC);
+          WrappedPC.__omeAutoTalkWrapped = true;
+          window.RTCPeerConnection = WrappedPC;
+          if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = WrappedPC;
+        }
+      } catch (e) {}
+      // Capture the mic track.
+      try {
+        var md = navigator.mediaDevices;
+        if (md && md.getUserMedia && !md.getUserMedia.__omeAutoTalkWrapped) {
+          var prevGUM = md.getUserMedia.bind(md);
+          var wrappedGUM = function (constraints) {
+            return prevGUM(constraints).then(function (stream) {
+              try {
+                var t = stream.getAudioTracks()[0];
+                if (t) { micTrack = t; if (cfg.enabled) attachMic(); }
+              } catch (e) {}
+              return stream;
+            });
+          };
+          wrappedGUM.__omeAutoTalkWrapped = true;
+          md.getUserMedia = wrappedGUM;
+        }
+      } catch (e) {}
+      // Observe speak requests so fallbacks/repeat know the text.
+      try {
+        var mh = window.webkit && window.webkit.messageHandlers;
+        if (mh && mh.omeSpeak && !mh.omeSpeak.__omeAutoTalkWrapped) {
+          var origSpeak = mh.omeSpeak;
+          var wrappedSpeak = {
+            __omeAutoTalkWrapped: true,
+            postMessage: function (text) {
+              lastText = String(text || '');
+              var seq = ++utteranceSeq;
+              setTimeout(function () {
+                if (wavArrivedFor < seq && cfg.enabled) {
+                  setStatus('原生合成音檔未到，啟動備援');
+                  if (cfg.nativeBackup) nativeAloud(lastText, 'wav-timeout');
+                  speechSynthesisFallback(lastText);
+                }
+              }, 3000);
+              return origSpeak.postMessage(text);
+            }
+          };
+          try { mh.omeSpeak = wrappedSpeak; } catch (e) {}
+        }
+      } catch (e) {}
+      // Intercept the synthesized WAV: mix into our track, send, verify.
+      var prevPlayTts = window.__omePlayTts;
+      window.__omePlayTts = function (b64) {
+        wavArrivedFor = utteranceSeq;
+        if (!cfg.enabled) { if (prevPlayTts) prevPlayTts(b64); return; }
+        try {
+          ensureCtx(); attachMic();
+          var bin = atob(b64);
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          audioStats().then(function (before) {
+            return ctx.decodeAudioData(bytes.buffer).then(function (audio) {
+              return attachToSenders().then(function (c) {
+                var src = ctx.createBufferSource(); src.buffer = audio;
+                var g = ctx.createGain(); g.gain.value = 4;
+                src.connect(g); g.connect(mixBus); window.__omeTalkPlayingUntil = Date.now() + audio.duration * 1000 + 500;
+                src.start();
+                setStatus('TTS 已混入送出軌（' + audio.duration.toFixed(1) + ' 秒，送出端 ' + c.on + '/' + c.total + '，AudioContext ' + ctx.state + '），驗證上行中…');
+                if (c.total === 0 && cfg.nativeBackup && lastText) nativeAloud(lastText, 'no-sender');
+                verifyUplink(before, '自動講話');
+              });
+            });
+          }).catch(function (e) {
+            setStatus('TTS 解碼/送出失敗：' + (e && e.message ? e.message : e));
+            if (cfg.nativeBackup && lastText) nativeAloud(lastText, 'decode-failed');
+            if (prevPlayTts) prevPlayTts(b64);
+          });
+        } catch (e) {
+          setStatus('自動講話疊加失敗：' + (e && e.message ? e.message : e));
+          if (prevPlayTts) prevPlayTts(b64);
+        }
+      };
+      // HUD with independent switches + repeat interval.
+      function buildHud() {
+        if (hud || !document.body) return;
+        hud = document.createElement('div');
+        hud.style.cssText = 'position:fixed;left:8px;bottom:120px;z-index:2147483646;background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.5;padding:8px 10px;border-radius:10px;max-width:78vw;';
+        hudStatus = document.createElement('div');
+        hudStatus.textContent = '自動講話疊加：待命（送出端監控中）';
+        hud.appendChild(hudStatus); hudStats = document.createElement('div'); hudStats.textContent = 'sender audioLevel --，totalAudioEnergy --，上行音訊 -- kbps'; hud.appendChild(hudStats);
+        function row(label, key) {
+          var lab = document.createElement('label');
+          lab.style.cssText = 'display:inline-block;margin-right:10px;';
+          var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!cfg[key];
+          cb.addEventListener('change', function () {
+            cfg[key] = cb.checked;
+            lsSet('omeAutoTalkStack.' + key, cb.checked ? '1' : '0');
+            setStatus(label + (cb.checked ? ' 開' : ' 關'));
+          });
+          lab.appendChild(cb); lab.appendChild(document.createTextNode(label));
+          hud.appendChild(lab);
+        }
+        row('疊加送出', 'enabled');
+        row('原生外放備援', 'nativeBackup');
+        row('重複講', 'repeat');
+        var lab = document.createElement('label');
+        lab.appendChild(document.createTextNode('間隔秒 '));
+        var num = document.createElement('input');
+        num.type = 'number'; num.min = '2'; num.max = '600'; num.value = cfg.intervalSec;
+        num.style.cssText = 'width:56px;';
+        num.addEventListener('change', function () {
+          cfg.intervalSec = Math.max(2, Number(num.value) || 10);
+          lsSet('omeAutoTalkStack.intervalSec', String(cfg.intervalSec));
+        });
+        lab.appendChild(num); hud.appendChild(lab);
+        document.body.appendChild(hud);
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildHud);
+      else buildHud();
+      setInterval(buildHud, 2000);
+      var lastSample = null; setInterval(function () { audioStats().then(function (cur) { if (!cur || !hudStats) return; var kbps = '--'; if (lastSample && cur.t > lastSample.t) kbps = Math.max(0, (cur.bytes - lastSample.bytes) * 8 / ((cur.t - lastSample.t) / 1000) / 1000).toFixed(1); var playing = window.__omeTalkPlayingUntil && Date.now() < window.__omeTalkPlayingUntil; hudStats.textContent = (playing ? '播放中' : '平常') + ' sender audioLevel ' + cur.audioLevel.toFixed(3) + '，totalAudioEnergy ' + cur.totalAudioEnergy.toFixed(5) + '，上行音訊 ' + kbps + ' kbps，封包 ' + cur.packets; lastSample = cur; }); }, 1000);       // Repeat layer: re-request native synthesis of the last text.
+      setInterval(function () {
+        if (!cfg.enabled || !cfg.repeat || !lastText) return;
+        var t = Date.now();
+        if (t - lastRepeatAt < cfg.intervalSec * 1000) return;
+        lastRepeatAt = t;
+        try {
+          var mh = window.webkit && window.webkit.messageHandlers;
+          if (mh && mh.omeSpeak) mh.omeSpeak.postMessage(lastText.slice(0, 300));
+        } catch (e) {}
+      }, 500);
+    })();
+    """
 }
