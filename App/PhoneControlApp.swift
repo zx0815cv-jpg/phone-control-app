@@ -448,7 +448,7 @@ struct WebView: UIViewRepresentable {
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
         !navigator.mediaDevices.getUserMedia.__omeAllFeaturesWrapped) {
       var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      var wrappedGUM = function (constraints) {
+      var wrappedGUM = function (constraints) { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥前'); } catch (e) {}
         try {
           if (constraints && constraints.video) { var origVideo = (typeof constraints.video === 'object') ? constraints.video : {}; constraints = Object.assign({}, constraints, { video: Object.assign({}, origVideo, { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }) }); } if (constraints && constraints.audio) {
             var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
@@ -456,7 +456,7 @@ struct WebView: UIViewRepresentable {
             constraints = Object.assign({}, constraints, { audio: audio });
           }
         } catch (e) {}
-        return originalGUM(constraints).then(function (stream) {
+        return originalGUM(constraints).then(function (stream) { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥後'); [300, 1000, 2500].forEach(function (ms) { setTimeout(function () { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥後重套'); } catch (e) {} }, ms); }); } catch (e) {}
           try {
             if (stream && stream.getAudioTracks && stream.getAudioTracks().length) {
               localStream = stream;
@@ -1778,13 +1778,13 @@ enum AudioMixInterceptor {
     static var watchdogEnabled: Bool { flag("omeAudioMix.watchdogTimer") }
     static var jsInjectionEnabled: Bool { flag("omeAudioMix.jsInjection") }
 
-    private static var installed = false
+    private static var installed = false; static var swizzleVerified = false; static var lastStatusText = "🎵音樂共存：檢查中"; static func statusText() -> String { let s = AVAudioSession.sharedInstance(); let cat: String; switch s.category { case .playAndRecord: cat = "播放錄音"; case .playback: cat = "播放"; case .record: cat = "錄音"; case .ambient: cat = "環境"; case .soloAmbient: cat = "獨占環境"; case .multiRoute: cat = "多路徑"; default: cat = s.category.rawValue }; let mode = s.mode == .default ? "預設" : (s.mode == .voiceChat ? "語音聊天" : (s.mode == .videoChat ? "視訊聊天" : s.mode.rawValue)); let text = "🎵音樂共存：類別 " + cat + "／模式 " + mode + "／混音 " + (s.categoryOptions.contains(.mixWithOthers) ? "開" : "關") + "／壓低其他 " + (s.categoryOptions.contains(.duckOthers) ? "開" : "關") + "／攔截 " + (swizzleVerified ? "已安裝" : "未確認") + "／其他音訊 " + (s.isOtherAudioPlaying ? "播放中" : "無") + "／次要音訊 " + (s.secondaryAudioShouldBeSilencedHint ? "應靜音" : "可播"); lastStatusText = text; return text } static func pushStatus(to webView: WKWebView?) { let text = statusText(); guard let webView = webView, let data = try? JSONSerialization.data(withJSONObject: [text]), let json = String(data: data, encoding: .utf8) else { return }; DispatchQueue.main.async { webView.evaluateJavaScript("window.__omeAudioStatus && window.__omeAudioStatus(" + json + "[0])", completionHandler: nil) } } 
     private static var isReapplying = false
     private static var watchdog: Timer?
     private static var observers: [NSObjectProtocol] = []
 
     static let presetOptions: AVAudioSession.CategoryOptions =
-        [.mixWithOthers, .allowBluetooth, .defaultToSpeaker]
+        [.mixWithOthers, .duckOthers, .allowBluetooth, .defaultToSpeaker]
 
     static func install() {
         guard !installed else { return }
@@ -1829,7 +1829,7 @@ enum AudioMixInterceptor {
             NSLog("[ome-audiomix] swizzle FAILED %@ <-> %@", NSStringFromSelector(original), NSStringFromSelector(swizzled))
             return
         }
-        method_exchangeImplementations(origMethod, swizMethod)
+        let before = method_getImplementation(origMethod); method_exchangeImplementations(origMethod, swizMethod); if method_getImplementation(origMethod) != before { swizzleVerified = true }
         NSLog("[ome-audiomix] swizzled %@", NSStringFromSelector(original))
     }
 
@@ -1883,12 +1883,12 @@ enum AudioMixInterceptor {
     static func reapplyPreserving(reason: String) {
         guard !isReapplying else { return }
         let session = AVAudioSession.sharedInstance()
-        if session.categoryOptions.contains(.mixWithOthers) { return }
+        if session.categoryOptions.contains(.mixWithOthers) && session.categoryOptions.contains(.duckOthers) { _ = statusText(); return }
         isReapplying = true
         defer { isReapplying = false }
         do {
             try session.setCategory(session.category, mode: session.mode,
-                                    options: session.categoryOptions.union([.mixWithOthers]))
+                                    options: session.categoryOptions.union([.mixWithOthers, .duckOthers]))
             try session.setActive(true, options: [])
             NSLog("[ome-audiomix] mix re-applied (%@) category=%@ mode=%@ options=%lu",
                   reason, session.category.rawValue, session.mode.rawValue,
@@ -1929,13 +1929,13 @@ enum AudioMixInterceptor {
     }
 
     private static func startWatchdog() {
-        let timer = Timer(timeInterval: 1.0, repeats: true) { _ in
+        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
             guard watchdogEnabled else { return }
             let session = AVAudioSession.sharedInstance()
-            if !session.categoryOptions.contains(.mixWithOthers) {
+            _ = statusText(); if !session.categoryOptions.contains(.mixWithOthers) || !session.categoryOptions.contains(.duckOthers) {
                 NSLog("[ome-audiomix] watchdog: mixWithOthers missing (category=%@ options=%lu), re-applying",
                       session.category.rawValue, session.categoryOptions.rawValue)
-                applyPreset(reason: "watchdog")
+                reapplyPreserving(reason: "watchdog")
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -1952,16 +1952,16 @@ enum AudioMixInterceptor {
     (function () {
       if (window.__omeAudioMixJSInstalled) return;
       window.__omeAudioMixJSInstalled = true;
-      function assertType() {
+      var statusEl = null, statusCollapsed = false; window.__omeAudioStatus = function (text) { try { if (!document.body) return; if (!statusEl) { statusEl = document.createElement('div'); statusEl.id = 'ome-audio-status'; statusEl.style.cssText = 'position:fixed;left:6px;bottom:64px;z-index:2147483002;background:rgba(0,0,0,.55);color:#fff;font:11px/16px -apple-system,sans-serif;padding:4px 8px;border-radius:12px;width:74vw;height:24px;box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:pointer;'; statusEl.title = '點一下收合／展開'; statusEl.addEventListener('click', function () { statusCollapsed = !statusCollapsed; statusEl.textContent = statusCollapsed ? '🎵音樂 ▸' : (statusEl.dataset.full || '🎵音樂共存：檢查中'); }); document.body.appendChild(statusEl); } statusEl.dataset.full = text; if (!statusCollapsed) statusEl.textContent = text; } catch (e) {} }; function postNative(phase) { window.__omePostAudioNative = postNative; try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omeAudioMix) window.webkit.messageHandlers.omeAudioMix.postMessage(phase); } catch (e) {} } function assertType() {
         try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
       }
       assertType();
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
-          !navigator.mediaDevices.getUserMedia.__omeAudioMixWrapped) {
+          !navigator.mediaDevices.getUserMedia.__omeAudioMixWrapped) { postNative('啟動'); setInterval(function () { assertType(); postNative('巡檢'); }, 2000);
         var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-        var wrappedGUM = function (constraints) {
+        var wrappedGUM = function (constraints) { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥前'); } catch (e) {}
           assertType();
-          return originalGUM(constraints).then(function (stream) {
+          return originalGUM(constraints).then(function (stream) { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥後'); [300, 1000, 2500].forEach(function (ms) { setTimeout(function () { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥後重套'); } catch (e) {} }, ms); }); } catch (e) {}
             assertType();
             return stream;
           });
@@ -1983,7 +1983,7 @@ extension AVAudioSession {
             return
         }
         do {
-            try ome_setCategory(category, options: [.mixWithOthers])
+            try ome_setCategory(category, options: [.mixWithOthers, .duckOthers])
         } catch {
             NSLog("[ome-audiomix] setCategory(%@) with mix failed (%@), retrying plain",
                   category.rawValue, String(describing: error))
@@ -1998,7 +1998,7 @@ extension AVAudioSession {
             return
         }
         do {
-            try ome_setCategory(category, options: options.union([.mixWithOthers]))
+            try ome_setCategory(category, options: options.union([.mixWithOthers, .duckOthers]))
         } catch {
             NSLog("[ome-audiomix] setCategory(%@, options) with mix failed (%@), retrying original options",
                   category.rawValue, String(describing: error))
@@ -2014,7 +2014,7 @@ extension AVAudioSession {
             return
         }
         do {
-            try ome_setCategory(category, mode: mode, options: options.union([.mixWithOthers]))
+            try ome_setCategory(category, mode: mode, options: options.union([.mixWithOthers, .duckOthers]))
         } catch {
             NSLog("[ome-audiomix] setCategory(%@, mode:%@, options) with mix failed (%@), retrying original options",
                   category.rawValue, mode.rawValue, String(describing: error))
@@ -2050,10 +2050,10 @@ extension AVAudioSession {
     }
 }
 
-extension WKWebView {
+final class AudioMixMessageHandler: NSObject, WKScriptMessageHandler { static let shared = AudioMixMessageHandler(); func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) { let phase = String(describing: message.body); if phase == "巡檢" { AudioMixInterceptor.reapplyPreserving(reason: phase) } else { AudioMixInterceptor.applyPreset(reason: phase); for delay in [0.3, 1.0, 2.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { AudioMixInterceptor.reapplyPreserving(reason: phase + "/重套"); AudioMixInterceptor.pushStatus(to: message.webView) } } }; AudioMixInterceptor.pushStatus(to: message.webView) } } extension WKWebView {
     @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         if AudioMixInterceptor.jsInjectionEnabled {
-            configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.addUserScript(WKUserScript(
+            configuration.userContentController.add(AutoTalkNativeBackup.shared, name: "omeAutoTalkNative"); configuration.userContentController.add(AudioMixMessageHandler.shared, name: "omeAudioMix"); configuration.userContentController.addUserScript(WKUserScript(
                 source: AudioMixInterceptor.jsInjection + AutoTalkStack.jsInjection + RemoteRawAudio.jsInjection + PictureInPictureStack.jsInjection,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false))
@@ -2377,7 +2377,7 @@ enum AutoTalkStack {
         var md = navigator.mediaDevices;
         if (md && md.getUserMedia && !md.getUserMedia.__omeAutoTalkWrapped) {
           var prevGUM = md.getUserMedia.bind(md);
-          var wrappedGUM = function (constraints) {
+          var wrappedGUM = function (constraints) { try { window.__omePostAudioNative && window.__omePostAudioNative('取麥前'); } catch (e) {}
             return prevGUM(constraints).then(function (stream) {
               try {
                 var t = stream.getAudioTracks()[0];
