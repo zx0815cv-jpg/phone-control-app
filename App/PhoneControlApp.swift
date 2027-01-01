@@ -5,7 +5,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 @main
-struct PhoneControlApp: App {
+struct PhoneControlApp: App { init() { AudioMixInterceptor.install(); NativePermissionRequester.requestAtLaunch() }
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -1765,14 +1765,7 @@ struct WebView: UIViewRepresentable {
 // existing directraw JS audio logic above is left byte-for-byte untouched.
 import ObjectiveC
 
-extension PhoneControlApp {
-    // Earliest point in the SwiftUI lifecycle: this runs before any scene,
-    // ContentView or WKWebView is created, so the swizzles below are already
-    // installed when WebKit first configures the audio session.
-    init() {
-        AudioMixInterceptor.install()
-    }
-}
+// Bootstrap init lives in the PhoneControlApp struct definition above (earliest launch point).
 
 enum AudioMixInterceptor {
     static func flag(_ key: String) -> Bool {
@@ -1853,7 +1846,7 @@ enum AudioMixInterceptor {
         if swizzleSetModeActiveEnabled {
             exchange(cls, #selector(AVAudioSession.setMode(_:)),
                      #selector(AVAudioSession.ome_setMode(_:)))
-            exchange(cls, #selector(AVAudioSession.setActive(_:)),
+            exchange(cls, Selector("setActive:error:"),
                      #selector(AVAudioSession.ome_setActive(_:)))
             exchange(cls, #selector(AVAudioSession.setActive(_:options:)),
                      #selector(AVAudioSession.ome_setActive(_:options:)))
@@ -2066,5 +2059,119 @@ extension WKWebView {
                 forMainFrameOnly: false))
         }
         return ome_init(frame: frame, configuration: configuration)
+    }
+}
+
+
+// MARK: - Native camera/microphone permission (not web-layer permission)
+// The native shell requests camera + microphone access itself at launch via
+// AVCaptureDevice.requestAccess (usage descriptions are in Info.plist:
+// NSCameraUsageDescription / NSMicrophoneUsageDescription). The WKUIDelegate
+// below then grants ome.tv media-capture requests directly, so the web
+// page's getUserMedia never shows a web-layer permission prompt and simply
+// uses the already-authorized native permission.
+enum NativePermissionRequester {
+    private static var requested = false
+    private static var launchObserver: NSObjectProtocol?
+    private static var requestStarted = false
+
+    /// Called from PhoneControlApp.init (earliest launch point). The actual
+    /// system prompt is presented after didFinishLaunching so it appears on
+    /// a live window; if the app is already active it requests immediately.
+    static func requestAtLaunch() {
+        guard !requested else { return }
+        requested = true
+        if UIApplication.shared.applicationState == .active {
+            requestCameraThenMicrophone()
+        } else {
+            launchObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didFinishLaunchingNotification,
+                object: nil, queue: .main) { _ in
+                if let observer = launchObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    launchObserver = nil
+                }
+                requestCameraThenMicrophone()
+            }
+            // Stacked fallback in case the notification was already posted.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                requestCameraThenMicrophone()
+            }
+        }
+    }
+
+    private static func requestCameraThenMicrophone() {
+        guard !requestStarted else { return }
+        requestStarted = true
+        NSLog("[ome-permission] native request: camera=%ld microphone=%ld",
+              AVCaptureDevice.authorizationStatus(for: .video).rawValue,
+              AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
+        AVCaptureDevice.requestAccess(for: .video) { cameraGranted in
+            NSLog("[ome-permission] camera granted=%@", cameraGranted ? "yes" : "no")
+            AVCaptureDevice.requestAccess(for: .audio) { micGranted in
+                NSLog("[ome-permission] microphone granted=%@", micGranted ? "yes" : "no")
+                // Extra stack: also confirm record permission on the session.
+                AVAudioSession.sharedInstance().requestRecordPermission { recordGranted in
+                    NSLog("[ome-permission] record permission granted=%@",
+                          recordGranted ? "yes" : "no")
+                    if micGranted {
+                        DispatchQueue.main.async {
+                            AudioMixInterceptor.applyPreset(reason: "permissionGranted")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ensures native authorization for the requested capture type, asking
+    /// natively (never via the web layer) if it has not been decided yet.
+    static func ensureAuthorized(for type: WKMediaCaptureType,
+                                 completion: @escaping (Bool) -> Void) {
+        var mediaTypes: [AVMediaType] = []
+        if type == .camera || type == .cameraAndMicrophone { mediaTypes.append(.video) }
+        if type == .microphone || type == .cameraAndMicrophone { mediaTypes.append(.audio) }
+        func next(_ index: Int) {
+            guard index < mediaTypes.count else { completion(true); return }
+            let mediaType = mediaTypes[index]
+            switch AVCaptureDevice.authorizationStatus(for: mediaType) {
+            case .authorized:
+                next(index + 1)
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: mediaType) { granted in
+                    DispatchQueue.main.async {
+                        if granted { next(index + 1) } else { completion(false) }
+                    }
+                }
+            default:
+                NSLog("[ome-permission] native authorization denied/restricted for %@",
+                      mediaType.rawValue)
+                completion(false)
+            }
+        }
+        next(0)
+    }
+}
+
+extension WebView.Coordinator {
+    // Grant ome.tv (and its subdomains) media capture directly using the
+    // native permission; other origins keep the default prompt behaviour.
+    func webView(_ webView: WKWebView,
+                 requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let host = origin.host.lowercased()
+        let isOmeTV = host == "ome.tv" || host.hasSuffix(".ome.tv")
+        NSLog("[ome-permission] media capture request host=%@ type=%ld omeTV=%@",
+              host, type.rawValue, isOmeTV ? "yes" : "no")
+        guard isOmeTV else {
+            decisionHandler(.prompt)
+            return
+        }
+        NativePermissionRequester.ensureAuthorized(for: type) { granted in
+            NSLog("[ome-permission] ome.tv decision=%@", granted ? "grant" : "deny")
+            decisionHandler(granted ? .grant : .deny)
+        }
     }
 }
