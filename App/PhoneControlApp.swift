@@ -1752,3 +1752,319 @@ struct WebView: UIViewRepresentable {
         }
     }
 }
+
+
+// MARK: - Audio mix interception (all layers stacked, each switch defaults ON)
+// Goal: opening the mic in the web page must not cut off other apps' music.
+// Every layer below is independent; turning one off leaves the others working.
+// Switches live in UserDefaults (absent key = ON):
+//   omeAudioMix.swizzleSetCategory / .swizzleSetModeActive / .launchPreset
+//   omeAudioMix.notifications / .watchdogTimer / .jsInjection
+// This block only touches AVAudioSession category/mode/options/active state.
+// It does not process the other party's voice: no EQ, no limiter, and the
+// existing directraw JS audio logic above is left byte-for-byte untouched.
+import ObjectiveC
+
+extension PhoneControlApp {
+    // Earliest point in the SwiftUI lifecycle: this runs before any scene,
+    // ContentView or WKWebView is created, so the swizzles below are already
+    // installed when WebKit first configures the audio session.
+    init() {
+        AudioMixInterceptor.install()
+    }
+}
+
+enum AudioMixInterceptor {
+    static func flag(_ key: String) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+    static var swizzleSetCategoryEnabled: Bool { flag("omeAudioMix.swizzleSetCategory") }
+    static var swizzleSetModeActiveEnabled: Bool { flag("omeAudioMix.swizzleSetModeActive") }
+    static var launchPresetEnabled: Bool { flag("omeAudioMix.launchPreset") }
+    static var notificationsEnabled: Bool { flag("omeAudioMix.notifications") }
+    static var watchdogEnabled: Bool { flag("omeAudioMix.watchdogTimer") }
+    static var jsInjectionEnabled: Bool { flag("omeAudioMix.jsInjection") }
+
+    private static var installed = false
+    private static var isReapplying = false
+    private static var watchdog: Timer?
+    private static var observers: [NSObjectProtocol] = []
+
+    static let presetOptions: AVAudioSession.CategoryOptions =
+        [.mixWithOthers, .allowBluetooth, .defaultToSpeaker]
+
+    static func install() {
+        guard !installed else { return }
+        installed = true
+        NSLog("[ome-audiomix] install setCategory=%@ setModeActive=%@ preset=%@ notify=%@ watchdog=%@ js=%@",
+              swizzleSetCategoryEnabled ? "on" : "off",
+              swizzleSetModeActiveEnabled ? "on" : "off",
+              launchPresetEnabled ? "on" : "off",
+              notificationsEnabled ? "on" : "off",
+              watchdogEnabled ? "on" : "off",
+              jsInjectionEnabled ? "on" : "off")
+        // Layer 1 + 2: pre-emptive swizzles, installed before WKWebView exists.
+        if swizzleSetCategoryEnabled || swizzleSetModeActiveEnabled {
+            swizzleAudioSession()
+        }
+        if jsInjectionEnabled {
+            swizzleWebViewInit()
+        }
+        // Layer 3: native preset right at launch.
+        if launchPresetEnabled {
+            applyPreset(reason: "launch")
+        }
+        // Extra stack: re-apply once the app has finished launching.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didFinishLaunchingNotification,
+            object: nil, queue: .main) { _ in
+            if launchPresetEnabled { applyPreset(reason: "didFinishLaunching") }
+        })
+        // Layer 4: interruption / route-change notifications.
+        if notificationsEnabled {
+            registerNotifications()
+        }
+        // Layer 5: 1-second watchdog.
+        if watchdogEnabled {
+            startWatchdog()
+        }
+    }
+
+    private static func exchange(_ cls: AnyClass, _ original: Selector, _ swizzled: Selector) {
+        guard let origMethod = class_getInstanceMethod(cls, original),
+              let swizMethod = class_getInstanceMethod(cls, swizzled) else {
+            NSLog("[ome-audiomix] swizzle FAILED %@ <-> %@", NSStringFromSelector(original), NSStringFromSelector(swizzled))
+            return
+        }
+        method_exchangeImplementations(origMethod, swizMethod)
+        NSLog("[ome-audiomix] swizzled %@", NSStringFromSelector(original))
+    }
+
+    private static func swizzleAudioSession() {
+        let cls = AVAudioSession.self
+        if swizzleSetCategoryEnabled {
+            exchange(cls, #selector(AVAudioSession.setCategory(_:)),
+                     #selector(AVAudioSession.ome_setCategory(_:)))
+            exchange(cls, #selector(AVAudioSession.setCategory(_:options:)),
+                     #selector(AVAudioSession.ome_setCategory(_:options:)))
+            exchange(cls, #selector(AVAudioSession.setCategory(_:mode:options:)),
+                     #selector(AVAudioSession.ome_setCategory(_:mode:options:)))
+        }
+        if swizzleSetModeActiveEnabled {
+            exchange(cls, #selector(AVAudioSession.setMode(_:)),
+                     #selector(AVAudioSession.ome_setMode(_:)))
+            exchange(cls, #selector(AVAudioSession.setActive(_:)),
+                     #selector(AVAudioSession.ome_setActive(_:)))
+            exchange(cls, #selector(AVAudioSession.setActive(_:options:)),
+                     #selector(AVAudioSession.ome_setActive(_:options:)))
+        }
+    }
+
+    private static func swizzleWebViewInit() {
+        exchange(WKWebView.self,
+                 #selector(WKWebView.init(frame:configuration:)),
+                 #selector(WKWebView.ome_init(frame:configuration:)))
+    }
+
+    /// Full preset: playAndRecord + mixWithOthers + allowBluetooth +
+    /// defaultToSpeaker, then activate. Used at launch and by the watchdog
+    /// when mixWithOthers has gone missing entirely.
+    static func applyPreset(reason: String) {
+        guard !isReapplying else { return }
+        isReapplying = true
+        defer { isReapplying = false }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: presetOptions)
+            try session.setActive(true, options: [])
+            NSLog("[ome-audiomix] preset applied (%@) category=%@ options=%lu",
+                  reason, session.category.rawValue, session.categoryOptions.rawValue)
+        } catch {
+            NSLog("[ome-audiomix] preset FAILED (%@): %@", reason, String(describing: error))
+        }
+    }
+
+    /// Re-apply mixWithOthers while preserving the current category and mode
+    /// (used after setMode / setActive / notifications). Falls back to the
+    /// full preset if the current category rejects mixWithOthers.
+    static func reapplyPreserving(reason: String) {
+        guard !isReapplying else { return }
+        let session = AVAudioSession.sharedInstance()
+        if session.categoryOptions.contains(.mixWithOthers) { return }
+        isReapplying = true
+        defer { isReapplying = false }
+        do {
+            try session.setCategory(session.category, mode: session.mode,
+                                    options: session.categoryOptions.union([.mixWithOthers]))
+            try session.setActive(true, options: [])
+            NSLog("[ome-audiomix] mix re-applied (%@) category=%@ mode=%@ options=%lu",
+                  reason, session.category.rawValue, session.mode.rawValue,
+                  session.categoryOptions.rawValue)
+        } catch {
+            NSLog("[ome-audiomix] preserve re-apply FAILED (%@): %@, using preset",
+                  reason, String(describing: error))
+            isReapplying = false
+            applyPreset(reason: reason + "/fallback")
+        }
+    }
+
+    private static func registerNotifications() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            AVAudioSession.interruptionNotification,
+            AVAudioSession.routeChangeNotification,
+            AVAudioSession.mediaServicesWereResetNotification,
+            AVAudioSession.silenceSecondaryAudioHintNotification
+        ]
+        for name in names {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+                guard notificationsEnabled else { return }
+                NSLog("[ome-audiomix] notification %@ userInfo=%@",
+                      note.name.rawValue, String(describing: note.userInfo))
+                reapplyPreserving(reason: note.name.rawValue)
+                // WebKit sometimes reconfigures the session a beat after the
+                // event, so stack delayed retries on top of the immediate one.
+                for delay in [0.1, 0.5, 1.5] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        if notificationsEnabled {
+                            reapplyPreserving(reason: note.name.rawValue + "/retry")
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    private static func startWatchdog() {
+        let timer = Timer(timeInterval: 1.0, repeats: true) { _ in
+            guard watchdogEnabled else { return }
+            let session = AVAudioSession.sharedInstance()
+            if !session.categoryOptions.contains(.mixWithOthers) {
+                NSLog("[ome-audiomix] watchdog: mixWithOthers missing (category=%@ options=%lu), re-applying",
+                      session.category.rawValue, session.categoryOptions.rawValue)
+                applyPreset(reason: "watchdog")
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdog = timer
+    }
+
+    // Layer 6: JS injected at document start into every WKWebView (via the
+    // init swizzle below, so it wraps the existing all-features/directraw
+    // getUserMedia wrapper from the outside). Constraints are passed through
+    // completely unchanged: no EQ, no limiter, no voice processing. It only
+    // re-asserts navigator.audioSession.type so WebKit keeps requesting a
+    // play-and-record session that the native layers above can mix.
+    static let jsInjection = """
+    (function () {
+      if (window.__omeAudioMixJSInstalled) return;
+      window.__omeAudioMixJSInstalled = true;
+      function assertType() {
+        try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
+      }
+      assertType();
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
+          !navigator.mediaDevices.getUserMedia.__omeAudioMixWrapped) {
+        var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        var wrappedGUM = function (constraints) {
+          assertType();
+          return originalGUM(constraints).then(function (stream) {
+            assertType();
+            return stream;
+          });
+        };
+        wrappedGUM.__omeAudioMixWrapped = true;
+        navigator.mediaDevices.getUserMedia = wrappedGUM;
+      }
+    })();
+    """
+}
+
+extension AVAudioSession {
+    // After method_exchangeImplementations, calling an ome_ selector from
+    // inside these bodies invokes the ORIGINAL implementation.
+
+    @objc func ome_setCategory(_ category: AVAudioSession.Category) throws {
+        guard AudioMixInterceptor.swizzleSetCategoryEnabled else {
+            try ome_setCategory(category)
+            return
+        }
+        do {
+            try ome_setCategory(category, options: [.mixWithOthers])
+        } catch {
+            NSLog("[ome-audiomix] setCategory(%@) with mix failed (%@), retrying plain",
+                  category.rawValue, String(describing: error))
+            try ome_setCategory(category)
+        }
+    }
+
+    @objc func ome_setCategory(_ category: AVAudioSession.Category,
+                               options: AVAudioSession.CategoryOptions) throws {
+        guard AudioMixInterceptor.swizzleSetCategoryEnabled else {
+            try ome_setCategory(category, options: options)
+            return
+        }
+        do {
+            try ome_setCategory(category, options: options.union([.mixWithOthers]))
+        } catch {
+            NSLog("[ome-audiomix] setCategory(%@, options) with mix failed (%@), retrying original options",
+                  category.rawValue, String(describing: error))
+            try ome_setCategory(category, options: options)
+        }
+    }
+
+    @objc func ome_setCategory(_ category: AVAudioSession.Category,
+                               mode: AVAudioSession.Mode,
+                               options: AVAudioSession.CategoryOptions) throws {
+        guard AudioMixInterceptor.swizzleSetCategoryEnabled else {
+            try ome_setCategory(category, mode: mode, options: options)
+            return
+        }
+        do {
+            try ome_setCategory(category, mode: mode, options: options.union([.mixWithOthers]))
+        } catch {
+            NSLog("[ome-audiomix] setCategory(%@, mode:%@, options) with mix failed (%@), retrying original options",
+                  category.rawValue, mode.rawValue, String(describing: error))
+            try ome_setCategory(category, mode: mode, options: options)
+        }
+    }
+
+    @objc func ome_setMode(_ mode: AVAudioSession.Mode) throws {
+        try ome_setMode(mode)
+        if AudioMixInterceptor.swizzleSetModeActiveEnabled {
+            AudioMixInterceptor.reapplyPreserving(reason: "setMode")
+        }
+    }
+
+    @objc func ome_setActive(_ active: Bool) throws {
+        try ome_setActive(active)
+        if active && AudioMixInterceptor.swizzleSetModeActiveEnabled {
+            AudioMixInterceptor.reapplyPreserving(reason: "setActive")
+        }
+    }
+
+    @objc func ome_setActive(_ active: Bool,
+                             options: AVAudioSession.SetActiveOptions) throws {
+        // Keep only notifyOthersOnDeactivation; drop anything else that could
+        // cut off other apps' audio.
+        let filtered = AudioMixInterceptor.swizzleSetModeActiveEnabled
+            ? options.intersection([.notifyOthersOnDeactivation])
+            : options
+        try ome_setActive(active, options: filtered)
+        if active && AudioMixInterceptor.swizzleSetModeActiveEnabled {
+            AudioMixInterceptor.reapplyPreserving(reason: "setActiveOptions")
+        }
+    }
+}
+
+extension WKWebView {
+    @objc func ome_init(frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        if AudioMixInterceptor.jsInjectionEnabled {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: AudioMixInterceptor.jsInjection,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false))
+        }
+        return ome_init(frame: frame, configuration: configuration)
+    }
+}
