@@ -142,14 +142,14 @@ struct WebView: UIViewRepresentable {
         store.webView = uiView
     }
 
-    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40).
+    // Keep this byte-for-byte in sync with injected.js (all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60).
     private static let allFeaturesJS = #"""
 (function () {
   'use strict';
   if (window.__omeAllFeaturesInstalled) return;
   window.__omeAllFeaturesInstalled = true;
 
-  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40';
+  var VERSION = 'all-features-20261231-next8-mute-fastswipe-smallhud-gesture-noeq-clipgain20-bottomhud-harsh-soundcard-fxfix2-autotalk-native-repeat-louder-autoclick8-soundcardbtn-remotevol-nocomp-fixanalyser-clean-volfix-micboost-highgain-softclip-talkfix-widemic-echolog-remute-stats250-virttrack-nophrases-mysoundcard-gesturediag-nativestats-localfile-volclean-directraw-hudzh-icon-bottomcollapse-fastswitch40-maxquality1080p60';
   var host = (location.hostname || '').toLowerCase();
   var isOme = host === 'ome.tv' || host.slice(-7) === '.ome.tv';
   var isTop = true;
@@ -368,8 +368,8 @@ struct WebView: UIViewRepresentable {
   var lastStatsAt = 0;
   var net = { rtt: null, jitter: null, lost: null, upKbps: null, downKbps: null };
 
-  function installIceCandidateBatch(pc) { try { if (!pc || pc.__omeIceBatch) return; pc.__omeIceBatch = true; var handler = null, queue = [], timer = 0; function flush() { if (timer) { clearTimeout(timer); timer = 0; } var batch = queue; queue = []; if (!handler) return; batch.forEach(function (ev) { try { handler.call(pc, ev); } catch (e) {} }); } pc.addEventListener('icecandidate', function (ev) { if (!handler) return; queue.push(ev); if (!ev.candidate) { flush(); return; } if (!timer) timer = setTimeout(flush, 25); }); Object.defineProperty(pc, 'onicecandidate', { configurable: true, enumerable: true, get: function () { return handler; }, set: function (fn) { handler = (typeof fn === 'function') ? fn : null; if (!handler) { queue = []; if (timer) { clearTimeout(timer); timer = 0; } } } }); } catch (e) {} } var localVideoTrack = null, localVideoFull = null; function lowerLocalVideo() { try { if (localVideoTrack && localVideoTrack.readyState === 'live' && localVideoTrack.applyConstraints) localVideoTrack.applyConstraints({ width: { ideal: 320, max: 640 }, height: { ideal: 240, max: 480 }, frameRate: { ideal: 15, max: 24 } }).catch(function () {}); } catch (e) {} } function raiseLocalVideo() { try { if (localVideoTrack && localVideoTrack.readyState === 'live' && localVideoTrack.applyConstraints) localVideoTrack.applyConstraints(localVideoFull || { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }).catch(function () {}); } catch (e) {} } function rememberPc(pc) {
-    if (!pc || pcs.indexOf(pc) !== -1) return; installIceCandidateBatch(pc);
+  function installIceCandidateBatch(pc) { try { if (!pc || pc.__omeIceBatch) return; pc.__omeIceBatch = true; var handler = null, queue = [], timer = 0; function flush() { if (timer) { clearTimeout(timer); timer = 0; } var batch = queue; queue = []; if (!handler) return; batch.forEach(function (ev) { try { handler.call(pc, ev); } catch (e) {} }); } pc.addEventListener('icecandidate', function (ev) { if (!handler) return; queue.push(ev); if (!ev.candidate) { flush(); return; } if (!timer) timer = setTimeout(flush, 25); }); Object.defineProperty(pc, 'onicecandidate', { configurable: true, enumerable: true, get: function () { return handler; }, set: function (fn) { handler = (typeof fn === 'function') ? fn : null; if (!handler) { queue = []; if (timer) { clearTimeout(timer); timer = 0; } } } }); } catch (e) {} } function applyMaxQuality(pc) { try { var caps = (window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities) ? RTCRtpReceiver.getCapabilities('video') : null; if (caps && caps.codecs && pc.getTransceivers) { var rank = function (c) { var m = (c.mimeType || '').toLowerCase(); return m === 'video/h264' ? 0 : (m === 'video/vp9' ? 1 : 2); }; var codecs = caps.codecs.slice().sort(function (a, b) { return rank(a) - rank(b); }); pc.getTransceivers().forEach(function (tr) { try { var kind = (tr.sender && tr.sender.track && tr.sender.track.kind) || (tr.receiver && tr.receiver.track && tr.receiver.track.kind); if (kind === 'video' && tr.setCodecPreferences) tr.setCodecPreferences(codecs); } catch (e) {} }); } if (pc.getSenders) pc.getSenders().forEach(function (s) { try { if (!s.track || s.track.kind !== 'video' || !s.getParameters || !s.setParameters) return; var p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings.forEach(function (enc) { enc.maxBitrate = 12000000; enc.maxFramerate = 60; enc.scaleResolutionDownBy = 1; enc.priority = 'high'; enc.networkPriority = 'high'; }); p.degradationPreference = 'maintain-resolution'; var r = s.setParameters(p); if (r && r.catch) r.catch(function () {}); } catch (e) {} }); } catch (e) {} } function hookMaxQuality(pc) { try { if (!pc || pc.__omeMaxQuality) return; pc.__omeMaxQuality = true; ['addTrack', 'addTransceiver'].forEach(function (name) { try { var orig = pc[name]; if (typeof orig !== 'function') return; pc[name] = function () { var out = orig.apply(pc, arguments); applyMaxQuality(pc); return out; }; } catch (e) {} }); ['createOffer', 'createAnswer'].forEach(function (name) { try { var orig = pc[name]; if (typeof orig !== 'function') return; pc[name] = function () { applyMaxQuality(pc); return orig.apply(pc, arguments); }; } catch (e) {} }); try { var origSrd = pc.setRemoteDescription; if (typeof origSrd === 'function') pc.setRemoteDescription = function () { var out = origSrd.apply(pc, arguments); if (out && out.then) out.then(function () { applyMaxQuality(pc); }).catch(function () {}); return out; }; } catch (e) {} [0, 500, 1500, 3000].forEach(function (ms) { setTimeout(function () { applyMaxQuality(pc); }, ms); }); } catch (e) {} } function rememberPc(pc) {
+    if (!pc || pcs.indexOf(pc) !== -1) return; installIceCandidateBatch(pc); hookMaxQuality(pc);
     pcs.push(pc);
     // AI-call style: every new peer connection gets the persistent
     // virtual outgoing track (mic + TTS mix) swapped onto its audio
@@ -400,7 +400,7 @@ struct WebView: UIViewRepresentable {
         if ((settings.voiceFx || talkVirtualWanted) && (pc.connectionState === 'connecting' || pc.connectionState === 'connected')) {
           attachVirtualToSenders();
         }
-        if (pc.connectionState === 'connected') { setTimeout(raiseLocalVideo, 600); } if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') { lowerLocalVideo();
+        if (pc.connectionState === 'connected') { applyMaxQuality(pc); } if (pc.connectionState === 'closed' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
           if (!remoteReadyAt) noRemoteSince = noRemoteSince || now();
           endSession();
         }
@@ -450,7 +450,7 @@ struct WebView: UIViewRepresentable {
       var originalGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       var wrappedGUM = function (constraints) {
         try {
-          if (constraints && constraints.video) { var origVideo = (typeof constraints.video === 'object') ? constraints.video : {}; localVideoFull = Object.assign({}, origVideo); if (!localVideoFull.width) localVideoFull.width = { ideal: 1280 }; if (!localVideoFull.height) localVideoFull.height = { ideal: 720 }; if (!localVideoFull.frameRate) localVideoFull.frameRate = { ideal: 30 }; constraints = Object.assign({}, constraints, { video: Object.assign({}, origVideo, { width: { ideal: 320, max: 640 }, height: { ideal: 240, max: 480 }, frameRate: { ideal: 15, max: 24 } }) }); } if (constraints && constraints.audio) {
+          if (constraints && constraints.video) { var origVideo = (typeof constraints.video === 'object') ? constraints.video : {}; constraints = Object.assign({}, constraints, { video: Object.assign({}, origVideo, { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } }) }); } if (constraints && constraints.audio) {
             var audio = (typeof constraints.audio === 'object') ? constraints.audio : {};
             audio.noiseSuppression = false; audio.autoGainControl = false; audio.echoCancellation = true;
             constraints = Object.assign({}, constraints, { audio: audio });
@@ -459,12 +459,12 @@ struct WebView: UIViewRepresentable {
         return originalGUM(constraints).then(function (stream) {
           try {
             if (stream && stream.getAudioTracks && stream.getAudioTracks().length) {
-              localStream = stream; try { var vt = stream.getVideoTracks && stream.getVideoTracks()[0]; if (vt) localVideoTrack = vt; } catch (e) {}
+              localStream = stream;
               try { var st = stream.getAudioTracks()[0].getSettings(); window.__omeMicSettings = st; console.log('[ome-mic]', JSON.stringify({echoCancellation:st.echoCancellation,noiseSuppression:st.noiseSuppression,autoGainControl:st.autoGainControl})); } catch(e) {}
               refreshAnalysers();
               if (settings.voiceFx || talkVirtualWanted) applyVoiceFx().catch(function () {});
             } else if (stream && !localStream) {
-              localStream = stream; try { var vt = stream.getVideoTracks && stream.getVideoTracks()[0]; if (vt) localVideoTrack = vt; } catch (e) {}
+              localStream = stream;
             }
           } catch (e) {}
           return stream;
@@ -904,7 +904,7 @@ struct WebView: UIViewRepresentable {
     } catch (e) { return false; }
   }
 
-  function goNext() { lowerLocalVideo();
+  function goNext() {
     var btn = findNextButton();
     if (btn) {
       try { btn.click(); return 'clicked'; } catch (e) {}
