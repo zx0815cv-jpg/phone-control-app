@@ -15,18 +15,28 @@ concurrency:
 
 jobs:
   decompile:
-    # blutter-ios is built/tested on macOS arm64; upstream worawit/blutter
-    # only supports Android libapp.so (ELF), iOS Mach-O is TODO there.
-    # Mac-XK/blutter-ios is the Mach-O fork (App.framework + Flutter.framework).
-    runs-on: macos-15
+    # Latest strongest macOS runner. Upstream worawit/blutter only supports
+    # Android libapp.so (ELF), iOS Mach-O is TODO there; Mac-XK/blutter-ios
+    # is the Mach-O fork (App.framework + Flutter.framework).
+    runs-on: macos-26
     timeout-minutes: 180
     steps:
-      - name: Show runner
+      - name: Show runner image and select latest Xcode
         run: |
+          echo "ImageOS=$ImageOS"
+          echo "ImageVersion=$ImageVersion"
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_ARCH=$RUNNER_ARCH"
           uname -a
           sw_vers
+          sysctl -n machdep.cpu.brand_string || true
+          ls -d /Applications/Xcode*.app 2>/dev/null | sort -V || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+          echo "LATEST_XCODE=$LATEST_XCODE"
+          if [ -n "$LATEST_XCODE" ]; then sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"; fi
+          xcode-select -p
+          xcodebuild -version
+          clang --version | head -n 2
           python3 --version
-          xcodebuild -version || true
 
       - name: Install build dependencies
         run: |
@@ -85,6 +95,8 @@ jobs:
           mkdir -p artifact
           {
             echo "Flutter iOS Dart AOT decompile (blutter-ios, Mach-O)"
+            echo "Runner: macos-26 ImageOS=$ImageOS ImageVersion=$ImageVersion ARCH=$RUNNER_ARCH"
+            xcodebuild -version 2>/dev/null || true
             echo "IPA: https://download.6floor.top/app-release.ipa"
             cat ipa-sha256.txt 2>/dev/null || true
             echo
