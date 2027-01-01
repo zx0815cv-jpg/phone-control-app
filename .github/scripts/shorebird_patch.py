@@ -42,5 +42,5 @@ print('entry_bits diag patched', 'entry_bits' in s)
 # cluster boundary diagnostics
 p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
 cl="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_s.replace('clusters_[i]->ReadFill(this);','fprintf(stderr,\"CLF i=%lld pos=%lld\\n\",(long long)i,(long long)Position());clusters_[i]->ReadFill(this);fprintf(stderr,\"CLFDONE i=%lld pos=%lld\\n\",(long long)i,(long long)Position());',1)\n_s=_s.replace('clusters_[i]->ReadAlloc(this);','fprintf(stderr,\"CLA i=%lld pos=%lld\\n\",(long long)i,(long long)Position());clusters_[i]->ReadAlloc(this);fprintf(stderr,\"CLADONE i=%lld pos=%lld\\n\",(long long)i,(long long)Position());',1)\n_f.write_text(_s)\n"
-cl='        '+cl.replace(chr(10),chr(10)+'        '); s=s.replace(marker,cl+marker,1); p.write_text(s)
+cl=cl.replace(chr(92)+'n',' '); cl='        '+cl.replace(chr(10),chr(10)+'        '); s=s.replace(marker,cl+marker,1); p.write_text(s)
 print('cluster diag patched')
