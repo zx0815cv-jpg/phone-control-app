@@ -148,5 +148,13 @@ jobs:
             echo '== dart symbols =='; nm input/App 2>/dev/null | grep -iE 'dart|snapshot|kDart' | head -n 100 || true; nm -gU input/App 2>/dev/null | head -n 100 || true
             echo '== exports =='; dyld_info -exports input/App 2>/dev/null | head -n 100 || true
             echo '== strings =='; strings -a input/App | grep -iE 'dart|snapshot|flutter' | head -n 100 || true; strings -a input/Flutter | grep -iE 'Dart SDK|snapshot' | head -n 50 || true
+          #test "$STATUS" = "0"
+          #test -n "$(find output -type f -print -quit 2>/dev/null)"
+#          echo '== Dart version strings Flutter =='; strings -a input/Flutter | grep -E '^[0-9]+\.[0-9]+\.[0-9]+|stable|Dart' | head -n 80 || true
+          echo '== patch extract legacy names and print DartInfo =='
+          cp -R blutter blutter-legacy; sed -i '' 's/_kDartSnapshotData/_kDartVmSnapshotData/g; s/_kDartSnapshotText/_kDartVmSnapshotInstructions/g' blutter-legacy/extract_dart_info.py; grep -n kDart blutter-legacy/extract_dart_info.py
+          python3 -c "import sys; sys.path.insert(0,'blutter-legacy'); from extract_dart_info import extract_dart_info; print(extract_dart_info('input'))" || true
+          echo '== blutter C++ snapshot code =='; grep -rn -E 'kDart|snapshot|Snapshot|findSnapshots|Dart_Initialize|Initialize' blutter/blutter/src blutter/blutter/include 2>/dev/null | head -n 250
+          echo '== blutter.py =='; sed -n '1,220p' blutter/blutter.py
           test "$STATUS" = "0"
           test -n "$(find output -type f -print -quit 2>/dev/null)"
