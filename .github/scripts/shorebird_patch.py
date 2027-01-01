@@ -2,7 +2,7 @@ import pathlib, re, urllib.request
 PATCH_URL='https://raw.githubusercontent.com/ada-l0velace/blutter/9d7612bae6aab017dee036018f71d9431753238b/scripts/shorebird_8399_runtime.patch'
 BASE='d684a576a6aa954ae107a03b2b4e1d61c3bebe93'
 data=urllib.request.urlopen(PATCH_URL).read()
-data=data.replace(b'const intptr_t reserved_class_index = d->ReadUnsigned();',b'const intptr_t reserved_class_index = kNumPredefinedCids;'); pathlib.Path('blutter/shorebird_8399_runtime.patch').write_bytes(data)
+pathlib.Path('blutter/shorebird_8399_runtime.patch').write_bytes(data)
 print('shorebird patch bytes',len(data))
 p=pathlib.Path('blutter/blutter/src/DartLoader.cpp'); s=p.read_text()
 s2=re.sub(r'#if DART_VERSION_INT >= 31200.*?#endif','init_params.vm_snapshot_data = vm_snapshot_data;\n  init_params.vm_snapshot_instructions = vm_snapshot_instructions;',s,flags=re.S)
@@ -32,3 +32,9 @@ new=("r=subprocess.run([input.blutter_file, '-i', input.libapp_path, '-o', input
 print('lldb patch found', old in s)
 s=s.replace(old,new,1); p.write_text(s)
 print('lldb diagnostics patched')
+
+# diagnostic: print ObjectPool entry_bits on unknown entry type
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+s=s.replace("'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)","'shorebird_8399_runtime.patch')],cwd=clonedir,check=True)\n        subprocess.run(['python3','-c',\"import pathlib; q=pathlib.Path('runtime/vm/app_snapshot.cc'); t=q.read_text(); t=t.replace('UNREACHABLE();','FATAL(\\\"unknown ObjectPool entry_bits=%lld\\\", (long long)entry_bits);',1); q.write_text(t)\"],cwd=clonedir,check=True)")
+p.write_text(s)
+print('entry_bits diag patched', 'entry_bits' in s)
