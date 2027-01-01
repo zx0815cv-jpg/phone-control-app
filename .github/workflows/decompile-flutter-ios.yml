@@ -137,5 +137,16 @@ jobs:
         run: |
           STATUS='${{ steps.blutter.outputs.status }}'
           echo "blutter status=$STATUS"
+          #test "$STATUS" = "0"
+          #test -n "$(find output -type f -print -quit 2>/dev/null)"
+            echo "===== diagnostics ====="
+            echo '== IPA largest =='; find extracted -type f -exec ls -lh {} + | sort -k5 -hr | head -n 60
+            echo '== encryption =='; otool -l input/App | grep -A5 -i crypt || true; otool -l input/Flutter | grep -A5 -i crypt || true
+            echo '== sections =='; otool -l input/App | grep -E 'sectname|segname' | head -n 80
+            echo '== libs =='; otool -L input/App || true
+            echo '== nm counts =='; nm input/App 2>/dev/null | wc -l; nm -gU input/App 2>/dev/null | wc -l
+            echo '== dart symbols =='; nm input/App 2>/dev/null | grep -iE 'dart|snapshot|kDart' | head -n 100 || true; nm -gU input/App 2>/dev/null | head -n 100 || true
+            echo '== exports =='; dyld_info -exports input/App 2>/dev/null | head -n 100 || true
+            echo '== strings =='; strings -a input/App | grep -iE 'dart|snapshot|flutter' | head -n 100 || true; strings -a input/Flutter | grep -iE 'Dart SDK|snapshot' | head -n 50 || true
           test "$STATUS" = "0"
           test -n "$(find output -type f -print -quit 2>/dev/null)"
