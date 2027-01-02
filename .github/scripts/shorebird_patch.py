@@ -140,3 +140,6 @@ print('fix8 done')
 
 # fix9 null stub/function reference guard in VarValue.h
 p=pathlib.Path('blutter/blutter/src/VarValue.h'); s=p.read_text(); s2=re.sub(r'(\w+)\.Address\(\)',r'(&\1 ? \1.Address() : 0)',s); print('fix9 changed',s2!=s); p.write_text(s2)
+
+# fix10 VarUnlinkedCall ToString constant, VarInstance null cls guard
+p=pathlib.Path('blutter/blutter/src/VarValue.h'); s=p.read_text(); s=re.sub(r'return std::format\("UnlinkedCall_[^;]+;','return "UnlinkedCall";',s); s=s.replace('return cls->Id();','return cls ? cls->Id() : dart::kInstanceCid;'); s=s.replace('cls->Name()','cls ? cls->Name() : "null"'); print('fix10 done'); p.write_text(s)
