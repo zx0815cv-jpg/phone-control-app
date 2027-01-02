@@ -114,3 +114,16 @@ print('fix4 moved')
 # fix5 import re before fix4 use
 p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace('        _s=_re.sub','        import re as _re\n        _s=_re.sub',1); p.write_text(s)
 print('fix5 re import')
+
+
+# fix6 normalize pool entry type 4/5/6 to tagged object
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+f6="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_a,_b=_s.split('class ObjectPoolDeserializationCluster',1)\n_b=_b.replace('pool->untag()->entry_bits()[j] = entry_bits;','pool->untag()->entry_bits()[j] = entry_bits;if((entry_bits&15)>=4&&(entry_bits&15)<=6)pool->untag()->entry_bits()[j]=(entry_bits&240)|1;',1)\n_s=_a+'class ObjectPoolDeserializationCluster'+_b\n_f.write_text(_s)\n"
+f6='        '+f6.replace(chr(10),chr(10)+'        '); s=s.replace(marker,f6+marker,1); p.write_text(s)
+print('fix6 patched')
+
+# move fix6 into cluster block
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(f6,'',1)
+_f6l=chr(10).join(f6.splitlines()[2:-1])+chr(10)
+s=s.replace('        _f.write_text(_s)',_f6l+'        _f.write_text(_s)',1); p.write_text(s)
+print('fix6 moved')
