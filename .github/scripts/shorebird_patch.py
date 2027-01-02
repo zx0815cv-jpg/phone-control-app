@@ -96,3 +96,16 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(is
 _istl=chr(10).join(ist.splitlines()[2:-1])+chr(10)
 s=s.replace('        _f.write_text(_s)',_istl+'        _f.write_text(_s)',1); p.write_text(s)
 print('IST diag moved')
+
+
+# fix4 consume indirect static call table entries
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+f4="import pathlib as _p, re as _re\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_re.sub(r'FATAL\(\"Unsupported nonempty indirect static call table:[^;]*;','for(intptr_t i=0;i<indirect_static_call_count;i++){intptr_t v=d->ReadUnsigned();if(i<5||i>indirect_static_call_count-3)fprintf(stderr,\"ISTE i=%lld v=%lld pos=%lld \",(long long)i,(long long)v,(long long)d->position());}fprintf(stderr,\"ISTDONE pos=%lld \",(long long)d->position());',_s,count=1)\n_f.write_text(_s)\n"
+f4='        '+f4.replace(chr(10),chr(10)+'        '); s=s.replace(marker,f4+marker,1); p.write_text(s)
+print('fix4 patched')
+
+# move fix4 into cluster block
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(f4,'',1)
+_f4l=chr(10).join(f4.splitlines()[2:-1])+chr(10)
+s=s.replace('        _f.write_text(_s)',_f4l+'        _f.write_text(_s)',1); p.write_text(s)
+print('fix4 moved')
