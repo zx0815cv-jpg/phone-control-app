@@ -127,3 +127,8 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(f6
 _f6l=chr(10).join(f6.splitlines()[2:-1])+chr(10)
 s=s.replace('        _f.write_text(_s)',_f6l+'        _f.write_text(_s)',1); p.write_text(s)
 print('fix6 moved')
+
+
+# fix7 DartApp unknown pool entry as tagged object
+p=pathlib.Path('blutter/blutter/src/DartApp.cpp'); s=p.read_text(); s=s.replace('throw std::runtime_error("Unknown Object Pool entry type");','obj = pool.ObjectAt(i); walkObject(obj);'); p.write_text(s)
+print('fix7 DartApp patched')
