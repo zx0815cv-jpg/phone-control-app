@@ -70,3 +70,16 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(dg
 _dgl=chr(10).join(dg.splitlines()[2:-1])+chr(10)
 s=s.replace('        _f.write_text(_s)',_dgl+'        _f.write_text(_s)',1); p.write_text(s)
 print('diag2 moved')
+
+
+# fix3 pool cap 26719 and EH outer unsigned
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+fx="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_a,_b=_s.split('class ObjectPoolDeserializationCluster',1)\n_b=_b.replace('for (intptr_t j = 0; j < length; j++) {','for (intptr_t j = 0; j < length && j < 26719; j++) {',1)\n_s=_a+'class ObjectPoolDeserializationCluster'+_b\n_a,_b=_s.split('class ExceptionHandlersDeserializationCluster',1)\n_b=_b.replace('info.outer_try_index = d.Read<int16_t>();','info.outer_try_index = d.ReadUnsigned();',1)\n_s=_a+'class ExceptionHandlersDeserializationCluster'+_b\n_f.write_text(_s)\n"
+fx='        '+fx.replace(chr(10),chr(10)+'        '); s=s.replace(marker,fx+marker,1); p.write_text(s)
+print('fix3 patched')
+
+# move fix3 into cluster block
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(fx,'',1)
+_fxl=chr(10).join(fx.splitlines()[2:-1])+chr(10)
+s=s.replace('        _f.write_text(_s)',_fxl+'        _f.write_text(_s)',1); p.write_text(s)
+print('fix3 moved')
