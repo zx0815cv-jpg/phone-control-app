@@ -83,3 +83,16 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(fx
 _fxl=chr(10).join(fx.splitlines()[2:-1])+chr(10)
 s=s.replace('        _f.write_text(_s)',_fxl+'        _f.write_text(_s)',1); p.write_text(s)
 print('fix3 moved')
+
+
+# IST raw diagnostics
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+ist="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_s.replace('FATAL(\"Unsupported nonempty indirect static call table: %\" Pd,','{const uint8_t* pp=d->AddressOfCurrentPosition();fprintf(stderr,\"IST count=%lld pos=%lld bytes=\",(long long)indirect_static_call_count,(long long)d->position());for(int k=0;k<512;k++)fprintf(stderr,\" %02x\",pp[k]);fprintf(stderr,\" \");}FATAL(\"Unsupported nonempty indirect static call table: %\" Pd,',1)\n_f.write_text(_s)\n"
+ist='        '+ist.replace(chr(10),chr(10)+'        '); s=s.replace(marker,ist+marker,1); p.write_text(s)
+print('IST diag patched')
+
+# move IST diag into cluster block
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(ist,'',1)
+_istl=chr(10).join(ist.splitlines()[2:-1])+chr(10)
+s=s.replace('        _f.write_text(_s)',_istl+'        _f.write_text(_s)',1); p.write_text(s)
+print('IST diag moved')
