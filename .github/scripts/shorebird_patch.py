@@ -132,3 +132,8 @@ print('fix6 moved')
 # fix7 DartApp unknown pool entry as tagged object
 p=pathlib.Path('blutter/blutter/src/DartApp.cpp'); s=p.read_text(); s=s.replace('throw std::runtime_error("Unknown Object Pool entry type");','obj = pool.ObjectAt(i); walkObject(obj);'); p.write_text(s)
 print('fix7 DartApp patched')
+
+# fix8 unknown pool type placeholder
+for _fn,_rep in [('blutter/blutter/src/DartDumper.cpp','return std::format("[pp+{:#x}] UNKNOWN_POOL_TYPE_{}", offset, (int)objType);'),('blutter/blutter/src/CodeAnalyzer_arm64.cpp','return new VarValue(dart::kFunctionCid, false);')]:
+ _p=pathlib.Path(_fn); _s=_p.read_text(); _old='throw std::runtime_error(std::format("unknown pool object type: {}", (int)objType).c_str());'; print('fix8',_fn,_old in _s); _p.write_text(_s.replace(_old,_rep))
+print('fix8 done')
