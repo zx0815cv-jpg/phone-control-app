@@ -44,3 +44,9 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
 cl="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_s.replace('clusters_[i]->ReadFill(this);','fprintf(stderr,\"CLF i=%lld pos=%lld\\n\",(long long)i,(long long)Position());clusters_[i]->ReadFill(this);fprintf(stderr,\"CLFDONE i=%lld pos=%lld\\n\",(long long)i,(long long)Position());',1)\n_s=_s.replace('clusters_[i]->ReadAlloc(this);','fprintf(stderr,\"CLA i=%lld pos=%lld\\n\",(long long)i,(long long)Position());clusters_[i]->ReadAlloc(this);fprintf(stderr,\"CLADONE i=%lld pos=%lld\\n\",(long long)i,(long long)Position());',1)\n_f.write_text(_s)\n"
 cl=cl.replace(chr(92)+'n',' ').replace('Position()','position()'); cl='        '+cl.replace(chr(10),chr(10)+'        '); s=s.replace(marker,cl+marker,1); p.write_text(s)
 print('cluster diag patched')
+
+# EH diagnostics
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
+eh="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_s.replace('const intptr_t packed_fields = d.ReadUnsigned();','const intptr_t packed_fields = d.ReadUnsigned();fprintf(stderr,\"EH id=%lld packed=%lld pos=%lld \",(long long)id,(long long)packed_fields,(long long)d.Position());',1)\n_s=_s.replace('static_cast<ArrayPtr>(d.ReadRef());','static_cast<ArrayPtr>(d.ReadRef());fprintf(stderr,\"EHHT id=%lld len=%lld pos=%lld \",(long long)id,(long long)length,(long long)d.Position());',1)\n_s=_s.replace('d->AssignRef(d->Allocate(ExceptionHandlers::InstanceSize(length)));','fprintf(stderr,\"EHA i=%lld len=%lld pos=%lld \",(long long)i,(long long)length,(long long)d->position());d->AssignRef(d->Allocate(ExceptionHandlers::InstanceSize(length)));',1)\n_f.write_text(_s)\n"
+eh='        '+eh.replace(chr(10),chr(10)+'        '); s=s.replace(marker,eh+marker,1); p.write_text(s)
+print('EH diag patched')
