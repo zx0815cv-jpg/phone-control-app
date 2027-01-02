@@ -109,3 +109,8 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(f4
 _f4l=chr(10).join(f4.splitlines()[2:-1])+chr(10)
 s=s.replace('        _f.write_text(_s)',_f4l+'        _f.write_text(_s)',1); p.write_text(s)
 print('fix4 moved')
+
+
+# fix5 import re before fix4 use
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace('        _s=_re.sub','        import re as _re\n        _s=_re.sub',1); p.write_text(s)
+print('fix5 re import')
