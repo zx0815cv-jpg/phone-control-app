@@ -50,3 +50,9 @@ p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text()
 eh="import pathlib as _p\n_f=_p.Path(clonedir)/'runtime/vm/app_snapshot.cc';_s=_f.read_text()\n_s=_s.replace('const intptr_t packed_fields = d.ReadUnsigned();','const intptr_t packed_fields = d.ReadUnsigned();fprintf(stderr,\"EH id=%lld packed=%lld pos=%lld \",(long long)id,(long long)packed_fields,(long long)d.Position());',1)\n_s=_s.replace('static_cast<ArrayPtr>(d.ReadRef());','static_cast<ArrayPtr>(d.ReadRef());fprintf(stderr,\"EHHT id=%lld len=%lld pos=%lld \",(long long)id,(long long)length,(long long)d.Position());',1)\n_s=_s.replace('d->AssignRef(d->Allocate(ExceptionHandlers::InstanceSize(length)));','fprintf(stderr,\"EHA i=%lld len=%lld pos=%lld \",(long long)i,(long long)length,(long long)d->position());d->AssignRef(d->Allocate(ExceptionHandlers::InstanceSize(length)));',1)\n_f.write_text(_s)\n"
 eh='        '+eh.replace(chr(10),chr(10)+'        '); s=s.replace(marker,eh+marker,1); p.write_text(s)
 print('EH diag patched')
+
+# move EH diag into cluster block
+p=pathlib.Path('blutter/dartvm_fetch_build.py'); s=p.read_text(); s=s.replace(eh,'',1)
+_ehl=chr(10).join(eh.splitlines()[2:-1])+chr(10)
+s=s.replace('        _f.write_text(_s)',_ehl+'        _f.write_text(_s)',1); p.write_text(s)
+print('EH diag moved')
