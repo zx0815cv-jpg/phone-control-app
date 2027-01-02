@@ -137,3 +137,6 @@ print('fix7 DartApp patched')
 for _fn,_rep in [('blutter/blutter/src/DartDumper.cpp','return std::format("[pp+{:#x}] UNKNOWN_POOL_TYPE_{}", offset, (int)objType);'),('blutter/blutter/src/CodeAnalyzer_arm64.cpp','return new VarValue(dart::kFunctionCid, false);')]:
  _p=pathlib.Path(_fn); _s=_p.read_text(); _old='throw std::runtime_error(std::format("unknown pool object type: {}", (int)objType).c_str());'; print('fix8',_fn,_old in _s); _p.write_text(_s.replace(_old,_rep))
 print('fix8 done')
+
+# fix9 null stub/function reference guard in VarValue.h
+p=pathlib.Path('blutter/blutter/src/VarValue.h'); s=p.read_text(); s2=re.sub(r'(\w+)\.Address\(\)',r'(&\1 ? \1.Address() : 0)',s); print('fix9 changed',s2!=s); p.write_text(s2)
